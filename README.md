@@ -14,22 +14,19 @@ Hardened OpenID Connect relying party as a Traefik v3+ plugin and an experimenta
 
 ## Why
 
-Putting OpenID Connect in front of self-hosted services usually means either a separate auth proxy for every gateway or a plugin with loose defaults around OIDC `state`, cookies, and forwarded headers. Gatepost runs directly inside Traefik (or as a shared `ext_authz` sidecar) with hardened protocol defaults out of the box.
+Putting OpenID Connect in front of self-hosted services usually means running a separate auth proxy per gateway or accepting loose defaults for OIDC state, cookies, and forwarded headers. Gatepost runs inside Traefik v3+ (or as a standalone `ext_authz` sidecar) with hardened protocol defaults out of the box.
 
-- **Hardened OIDC flows**: AES-GCM-sealed expiring `state` with purpose binding, PKCE `code_verifier` inside `state` (safe for parallel logins), login CSRF cookie binding, and mandatory ID token `nonce` validation ([ADRs](docs/adr/)).
-- **Safer defaults**: Opt-in `trustedProxies`, opt-in redirect URI wildcards, pinned authorization parameters, bounded IdP call timeouts, and strict 32-byte encryption secrets.
-- **Stateless sessions with full lifecycle control**: Idle and max session lifetimes, step-up authentication (`maxAuthAgeSeconds`), refresh-token revocation on logout, and front-channel logout validation.
-- **One core, two entry points**: Use it as a native Traefik v3+ middleware (`src/`) or behind Envoy Gateway, Istio, or Contour via the experimental `gatepost-extauthz` service (`cmd/gatepost-extauthz/`).
+- **Hardened OIDC flows**: Purpose-bound AES-GCM-sealed expiring `state`, PKCE `code_verifier` inside `state`, login CSRF cookie binding, and mandatory ID token `nonce` validation ([ADRs](docs/adr/)).
+- **Safer defaults**: Opt-in `trustedProxies`, opt-in redirect URI wildcards, pinned authorization params, bounded IdP call timeouts, and strict 32-byte secrets.
+- **Full session lifecycle**: Idle and max session lifetimes, step-up auth (`maxAuthAgeSeconds`), refresh-token revocation on logout, and validated front-channel logout.
+- **Two entry points, one core**: Native Traefik plugin (`src/`) plus an experimental Envoy `ext_authz` HTTP/gRPC sidecar (`cmd/gatepost-extauthz/`).
 
 > [!WARNING]
-> Breaking changes are recorded in [`CHANGELOG.md`](CHANGELOG.md) — read it before upgrading.
-> The standalone `gatepost-extauthz` service is **experimental**; see [`docs/gatepost-extauthz.md`](docs/gatepost-extauthz.md) for known gaps before running it in production.
+> Read [`CHANGELOG.md`](CHANGELOG.md) for breaking changes before upgrading. `cmd/gatepost-extauthz` is **experimental** — see [`docs/gatepost-extauthz.md`](docs/gatepost-extauthz.md) before production use.
 
 ## Install
 
-### Traefik plugin
-
-Enable Gatepost in Traefik's static configuration (check [releases](https://github.com/BlackDark/gatepost/releases/latest) for the latest tag):
+Enable the plugin in Traefik's static configuration (see [releases](https://github.com/BlackDark/gatepost/releases/latest) for the latest tag):
 
 ```yaml
 experimental:
@@ -39,75 +36,33 @@ experimental:
       version: v0.1.3
 ```
 
-Then configure the `plugin.gatepost` middleware in your dynamic configuration. Start with the [getting started guide](docs/guide/getting-started/index.md) and the [middleware configuration reference](docs/guide/getting-started/middleware-configuration.md).
+Then attach `plugin.gatepost` in your dynamic config — see the [getting started guide](docs/guide/getting-started/index.md) and [configuration reference](docs/guide/getting-started/middleware-configuration.md).
 
-### Standalone `ext_authz` service (experimental)
-
-Multi-arch OCI images (`linux/amd64`, `linux/arm64`) are published to GHCR on every release:
-
-```bash
-docker pull ghcr.io/blackdark/gatepost/gatepost-extauthz:latest
-```
-
-See [`docs/gatepost-extauthz.md`](docs/gatepost-extauthz.md) for configuration, HTTP/gRPC modes, `TRUSTED_PROXIES`, and gateway wiring.
+For Envoy Gateway, Istio, or Contour (experimental), pull `ghcr.io/blackdark/gatepost/gatepost-extauthz:latest` and see [`docs/gatepost-extauthz.md`](docs/gatepost-extauthz.md).
 
 ## Features
 
-### Hardened OIDC & sessions
-
-- **Purpose-bound sealed `state`**: AES-GCM-sealed with a 10-minute expiry and AEAD purpose binding, preventing cross-use with session cookies ([ADR-0002](docs/adr/0002-sealed-oidc-state/)).
-- **PKCE in `state`**: Stores `code_verifier` encrypted inside `state` instead of a shared cookie so concurrent logins do not overwrite each other ([ADR-0001](docs/adr/0001-pkce-verifier-in-oidc-state/)).
-- **Login CSRF & `nonce`**: Binds login initiation to a CSRF cookie ([ADR-0003](docs/adr/0003-login-csrf-binding/)) and requires matching ID token `nonce` claims ([ADR-0004](docs/adr/0004-oidc-nonce/)).
-- **Session & logout controls**: Configurable `maxSessionLifetimeSeconds`, `sessionIdleTimeoutSeconds`, step-up authentication (`provider.maxAuthAgeSeconds`), refresh-token revocation on logout, and front-channel logout requiring `sid` or `id_token_hint`.
-
-### Access control & configuration
-
-- **Separate auth behaviors**: Distinct `unauthenticatedBehavior` (no credentials) and `unauthorizedBehavior` (credentials rejected) settings, plus authorization rules and bypass rules.
-- **Strict request handling**: Strips spoofed identity and configured headers, requires explicit `trustedProxies` before trusting `X-Forwarded-*` headers, pins `authorizationParams` unless listed in `authorizationParamsOverridable`, and keeps redirect URI wildcards opt-in (`TOA_ENABLE_REDIRECT_URI_WILDCARDS=true`).
-- **File-backed secrets**: Load any secret value at render time via `${file:/path}`.
-
-### Tested identity providers
-
-| Provider | Status | Guide |
-|---|---|---|
-| ZITADEL | ✅ | [zitadel.md](docs/guide/identity-providers/zitadel.md) |
-| Kanidm | ✅ | [kanidm.md](docs/guide/identity-providers/kanidm.md) |
-| Keycloak | ✅ | [keycloak.md](docs/guide/identity-providers/keycloak.md) |
-| Microsoft Entra ID | ✅ | [entra-id.md](docs/guide/identity-providers/entra-id.md) |
-| Authentik | ✅ | [authentik.md](docs/guide/identity-providers/authentik.md) |
-| Pocket ID | ✅ | [pocket-id.md](docs/guide/identity-providers/pocket-id.md) |
-| Logto | ✅ | [logto.md](docs/guide/identity-providers/logto.md) |
-| HashiCorp Vault | ❌ | Not supported |
-| GitHub | ❌ | OAuth only, no OIDC |
+- **OIDC & sessions**: Sealed expiring `state`, PKCE-in-state for parallel logins, login CSRF & `nonce` checks, stateless chunked cookies, bounded session lifetimes, step-up auth, and logout revocation.
+- **Access control**: Separate `unauthenticatedBehavior` and `unauthorizedBehavior`, claim/role rules, bypass rules, spoofed-header stripping, and `${file:/path}` secrets.
+- **Identity providers**: Tested with ZITADEL, Kanidm, Keycloak, Microsoft Entra ID, Authentik, Pocket ID, and Logto — see [provider guides](docs/guide/identity-providers/index.md).
 
 ## FAQ
-
-### How does Gatepost relate to `traefik-oidc-auth`?
-
-Gatepost started as a hardened fork of [sevensolutions/traefik-oidc-auth](https://github.com/sevensolutions/traefik-oidc-auth) and now releases independently. Tags in this repository do not correspond to upstream version numbers; use [`docs/guide/`](docs/guide/) and [`CHANGELOG.md`](CHANGELOG.md) for Gatepost.
-
-| Before | After |
-|---|---|
-| `github.com/BlackDark/test-oidc-traefik-plugin` | `github.com/BlackDark/gatepost` |
-| dynamic-config key `traefik-oidc-auth:` | `gatepost:` |
-| `cmd/extauth-server` | `cmd/gatepost-extauthz` |
-| default `cookieNamePrefix` `TraefikOidcAuth` | `Gatepost` |
 
 ### Does Gatepost work with Traefik v2?
 
 No. Gatepost is only tested against Traefik v3+.
 
-### Can I use Gatepost with Envoy Gateway, Istio, or Contour?
+### Why are callbacks failing behind an ingress or reverse proxy?
 
-Yes, via the experimental `cmd/gatepost-extauthz` service, which speaks Envoy's HTTP and gRPC `ext_authz` protocols. See [`docs/gatepost-extauthz.md`](docs/gatepost-extauthz.md) and [ADR-0005](docs/adr/0005-standalone-ext-authz-service/).
+Forwarded-header trust is opt-in. List your proxy CIDRs in `trustedProxies` so Gatepost builds the right `redirect_uri` ([details](docs/guide/getting-started/faq.md#my-idp-rejects-the-callback--login-loops-after-upgrading)).
 
-### Why are OIDC callbacks failing behind an ingress or reverse proxy?
+### How does Gatepost relate to `traefik-oidc-auth`?
 
-Forwarded-header trust is opt-in. `X-Forwarded-Proto` and `X-Forwarded-Host` are ignored unless the proxy peer is listed in `trustedProxies` (empty by default). Set `trustedProxies` so Gatepost builds the right `redirect_uri`.
+Gatepost started as a hardened fork of `sevensolutions/traefik-oidc-auth` and now releases independently. See the [rename & migration table](docs/guide/getting-started/faq.md#how-does-gatepost-relate-to-traefik-oidc-auth) and [full FAQ](docs/guide/getting-started/faq.md).
 
 ## Development
 
-Requires [mise](https://mise.jdx.dev) (and Docker for local IdP workspaces under `workspaces/`).
+Requires [mise](https://mise.jdx.dev).
 
 ```bash
 git clone https://github.com/BlackDark/gatepost && cd gatepost
@@ -115,19 +70,7 @@ mise install
 mise run check
 ```
 
-To run a local Traefik + Keycloak stack (`admin` / `admin` on `http://localhost:9080`):
-
-```bash
-docker compose -f workspaces/keycloak/docker-compose.yml up
-```
-
-Other bundled IdP workspaces live in `workspaces/zitadel`, `workspaces/pocket-id`, `workspaces/logto`, and `workspaces/external-idp`. To run the standalone `ext_authz` service locally:
-
-```bash
-CONFIG_FILE=./config.yaml LISTEN_ADDR=:9002 GRPC_LISTEN_ADDR=:9003 go run ./cmd/gatepost-extauthz
-```
-
-Issues and PRs are welcome; follow Conventional Commits and run `mise run check` first. Report security issues privately via [`SECURITY.md`](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local Docker Compose IdP stacks, running `gatepost-extauthz` locally, and PR guidelines. Report vulnerabilities privately via [SECURITY.md](SECURITY.md).
 
 ---
 

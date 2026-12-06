@@ -36,3 +36,16 @@ gatepost:
 ```
 
 List ranges, never `0.0.0.0/0`. See the [Trusted Proxies](./middleware-configuration.md#trusted-proxies) section for the full rules.
+
+## How does Gatepost relate to `traefik-oidc-auth`?
+
+Gatepost started as a hardened fork of [sevensolutions/traefik-oidc-auth](https://github.com/sevensolutions/traefik-oidc-auth) and releases independently. Tags in this repository do not correspond to upstream version numbers; see [`CHANGELOG.md`](../../../CHANGELOG.md) before upgrading.
+
+| Before | After |
+|---|---|
+| `github.com/BlackDark/test-oidc-traefik-plugin` | `github.com/BlackDark/gatepost` |
+| dynamic-config key `traefik-oidc-auth:` | `gatepost:` |
+| `cmd/extauth-server` | `cmd/gatepost-extauthz` |
+| default `cookieNamePrefix` `TraefikOidcAuth` | `Gatepost` |
+
+The wildcard opt-in env var remains `TOA_ENABLE_REDIRECT_URI_WILDCARDS`.

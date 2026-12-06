@@ -19,7 +19,7 @@ All types of contributions are encouraged and valued. See the [Table of Contents
 - [I Want To Contribute](#i-want-to-contribute)
   - [Reporting Bugs](#reporting-bugs)
   - [Suggesting Enhancements](#suggesting-enhancements)
-  - [Your First Code Contribution](#your-first-code-contribution)
+  - [Local Development](#local-development)
   - [Improving The Documentation](#improving-the-documentation)
 
 ## Code of Conduct
@@ -106,12 +106,36 @@ Enhancement suggestions are tracked as [GitHub issues](https://github.com/BlackD
 - **Describe the current behavior** and **explain which behavior you expected to see instead** and why. At this point you can also tell which alternatives do not work for you.
 - **Explain why this enhancement would be useful** to most gatepost users. You may also want to point out the other projects that solved it better and which could serve as inspiration.
 
-<!-- TODO
-### Your First Code Contribution
+### Local Development
 
-include Setup of env, IDE and typical getting started instructions?
+Tooling is managed with [mise](https://mise.jdx.dev). Run the full non-Docker verification suite before opening a PR:
 
--->
+```bash
+git clone https://github.com/BlackDark/gatepost && cd gatepost
+mise install
+mise run check
+```
+
+#### Local Traefik + IdP stacks
+
+Docker is required for the compose workspaces under `workspaces/`. Plugin config lives in `workspaces/configs/http.yml` and reloads automatically.
+
+- **Keycloak** (`admin` / `admin` at `http://localhost:9080`):
+  ```bash
+  docker compose -f workspaces/keycloak/docker-compose.yml up
+  ```
+- **Other bundled IdPs**: `workspaces/zitadel`, `workspaces/pocket-id`, and `workspaces/logto` follow the same `docker compose -f …/docker-compose.yml up` pattern.
+- **External IdP**: create `workspaces/external-idp/.env` with `PROVIDER_URL`, `CLIENT_ID`, `CLIENT_SECRET`, and `VALIDATE_AUDIENCE=true`, then run `docker compose -f workspaces/external-idp/docker-compose.yml up`.
+
+#### Standalone `ext_authz` service
+
+```bash
+CONFIG_FILE=./config.yaml LISTEN_ADDR=:9002 GRPC_LISTEN_ADDR=:9003 go run ./cmd/gatepost-extauthz
+```
+
+`GRPC_LISTEN_ADDR` is optional. See [`docs/gatepost-extauthz.md`](docs/gatepost-extauthz.md) for the config format and gateway wiring.
+
+Use [Conventional Commits](https://www.conventionalcommits.org/) for PR titles and commits (`release-please` derives releases and `CHANGELOG.md` from them).
 
 ### Improving The Documentation
 
