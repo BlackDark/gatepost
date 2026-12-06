@@ -12,7 +12,9 @@ during the fork are not enumerated.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v0.1.3] - 2026-11-12
+
+Summary of changes from `v0.1.0` through `v0.1.3` following the rename to `gatepost`. Later releases are managed automatically by `release-please`.
 
 ### Changed
 
