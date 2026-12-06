@@ -12,6 +12,20 @@ during the fork are not enumerated.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4](https://github.com/BlackDark/gatepost/compare/v0.1.3...v0.1.4) (2026-12-06)
+
+
+### Bug Fixes
+
+* **renovate:** drop invalid golang-version manager ([#51](https://github.com/BlackDark/gatepost/issues/51)) ([628fbb9](https://github.com/BlackDark/gatepost/commit/628fbb9cccea7808f70be10b264e1d206f1d58db)), closes [#46](https://github.com/BlackDark/gatepost/issues/46)
+* **security:** harden path bypass rules and handle logout without session ([#50](https://github.com/BlackDark/gatepost/issues/50)) ([2644483](https://github.com/BlackDark/gatepost/commit/26444830c354759fa9a7a6e99a012d3f3a7d2d86))
+
+
+### Documentation
+
+* **renovate:** explain why the go modules group rule stays ([#53](https://github.com/BlackDark/gatepost/issues/53)) ([bf45bd1](https://github.com/BlackDark/gatepost/commit/bf45bd1974bbc59f8b91af2c8aa5decadef3feaa))
+* slim README and link details to existing docs ([84660a9](https://github.com/BlackDark/gatepost/commit/84660a9961c3474e89a24eff7de0a1489431c787))
+
 ## [v0.1.3] - 2026-11-12
 
 Summary of changes from `v0.1.0` through `v0.1.3` following the rename to `gatepost`. Later releases are managed automatically by `release-please`.
