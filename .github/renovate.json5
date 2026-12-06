@@ -20,7 +20,7 @@
     // The base groups by npm depType, which Go modules do not have. Exclude
     // go/toolchain so go.json5's "go toolchain" group wins for those.
     {
-      matchManagers: ["gomod", "golang-version"],
+      matchManagers: ["gomod"],
       matchUpdateTypes: ["minor", "patch", "pin"],
       matchDepNames: ["!go", "!toolchain"],
       groupName: "go modules (non-major)",
