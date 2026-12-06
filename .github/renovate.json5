@@ -17,8 +17,9 @@
   // vendor/ is refreshed locally; Renovate cannot run that step.
   ignorePaths: ["**/node_modules/**", "**/vendor/**"],
   packageRules: [
-    // The base groups by npm depType, which Go modules do not have. Exclude
-    // go/toolchain so go.json5's "go toolchain" group wins for those.
+    // Same group slug as go.json5, widened to 0.x and indirect modules (golang.org/x/*,
+    // ajson), which go.json5 leaves out and default.json5 would split into one PR per
+    // 0.x minor. Exclude go/toolchain so go.json5's "go toolchain" group wins for those.
     {
       matchManagers: ["gomod"],
       matchUpdateTypes: ["minor", "patch", "pin"],
