@@ -3,6 +3,7 @@ package rules
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/BlackDark/gatepost/src/logging"
 )
@@ -40,8 +41,16 @@ func ParseRequestCondition(rule string) (*RequestCondition, error) {
 		return nil, fmt.Errorf("error while adding rule %s: %w", rule, err)
 	}
 
+	usesPath := matchers.usesPath()
+
 	return &RequestCondition{
 		Match: func(logger *logging.Logger, request *http.Request) bool {
+			// Fail closed at the top level so negated or combined path rules cannot match paths an upstream may normalize differently.
+			if usesPath && isAmbiguousPath(request.URL.Path) {
+				logger.Log(logging.LevelDebug, "Rule not matched: request path %q is not canonical.", request.URL.Path)
+				return false
+			}
+
 			return matchers.match(logger, request)
 		},
 	}, nil
@@ -52,6 +61,8 @@ type requestConditionTree struct {
 	// If matcher is not nil, it means that this matcherTree is a leaf of the tree.
 	// It is therefore mutually exclusive with left and right.
 	matcher func(logger *logging.Logger, request *http.Request) bool
+
+	isPathMatcher bool
 
 	// operator to combine the evaluation of left and right leaves.
 	operator string
@@ -81,6 +92,38 @@ func (m *requestConditionTree) match(logger *logging.Logger, request *http.Reque
 		logger.Log(logging.LevelWarn, "Invalid rule operator %s", m.operator)
 		return false
 	}
+}
+
+func (m *requestConditionTree) usesPath() bool {
+	if m == nil {
+		return false
+	}
+
+	return m.isPathMatcher || m.left.usesPath() || m.right.usesPath()
+}
+
+func isAmbiguousPath(p string) bool {
+	if strings.Contains(p, "\\") {
+		return true
+	}
+
+	for _, segment := range strings.Split(p, "/") {
+		lower := strings.ToLower(segment)
+		if strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") ||
+			strings.Contains(lower, "%5c") || strings.Contains(lower, "%3b") {
+			return true
+		}
+
+		if i := strings.IndexByte(segment, ';'); i >= 0 {
+			segment = segment[:i]
+		}
+
+		if segment == "." || segment == ".." {
+			return true
+		}
+	}
+
+	return false
 }
 
 type matcherFuncs map[string]func(*requestConditionTree, ...string) error

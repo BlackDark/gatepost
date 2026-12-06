@@ -473,10 +473,20 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	}
 
 	// Missing/invalid session is the normal path for first visits and expired cookies.
-	toa.logger.Log(logging.LevelDebug, "session unavailable host=%s path=%s: %s", req.Host, req.URL.Path, err.Error())
+	if err != nil {
+		toa.logger.Log(logging.LevelDebug, "session unavailable host=%s path=%s: %s", req.Host, req.URL.Path, err.Error())
+	} else {
+		toa.logger.Log(logging.LevelDebug, "session unavailable host=%s path=%s", req.Host, req.URL.Path)
+	}
 
 	// Clear the session cookie
 	_ = clearChunkedCookie(toa.Config, rw, req, getSessionCookieName(toa.Config))
+
+	// Avoid handleUnauthenticated triggering a login that returns straight to LogoutUri.
+	if toa.pathMatchesConfiguredRoute(req, toa.Config.LogoutUri) {
+		toa.handleLogoutWithoutSession(rw, req)
+		return
+	}
 
 	toa.handleUnauthenticated(rw, req)
 }
@@ -580,14 +590,18 @@ func normalizeHeaderName(name string) string {
 	return strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 }
 
-// hasDotSegments reports whether a request path contains a ".." segment, also
-// when it is percent-encoded more than once. Go decodes %2e%2e and %2f in
-// URL.Path but does not clean it, so a path like /public/..%2Fadmin matches a
-// /public prefix while a normalizing backend resolves it to /admin. Backslash
-// counts as a separator because some backends treat it like '/'.
+// hasDotSegments reports whether a request path contains a ".." segment (including
+// with path parameters such as "..;"), also when percent-encoded more than once.
+// Go decodes %2e%2e and %2f in URL.Path but does not clean it, so a path like
+// /public/..%2Fadmin or /public/..;/admin matches a /public prefix while a
+// normalizing backend resolves it to /admin. Backslash counts as a separator
+// because some backends treat it like '/'.
 func hasDotSegments(path string) bool {
 	for depth := 0; depth < 3; depth++ {
 		for _, segment := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+			if i := strings.IndexByte(segment, ';'); i >= 0 {
+				segment = segment[:i]
+			}
 			if segment == ".." {
 				return true
 			}
@@ -1132,24 +1146,12 @@ func (toa *Gatepost) handleLogout(rw http.ResponseWriter, req *http.Request, ses
 	}
 
 	callbackUri := toa.GetAbsoluteCallbackURL(req).String()
-	redirectUri := toa.ensureAbsoluteUrl(req, toa.Config.PostLogoutRedirectUri)
 
-	redirectUriFromQuery := req.URL.Query().Get("redirect_uri")
-	if redirectUriFromQuery == "" {
-		redirectUriFromQuery = req.URL.Query().Get("post_logout_redirect_uri")
-	}
-
-	if redirectUriFromQuery != "" {
-		redirectUriFromQuery, err = utils.ValidateRedirectUri(redirectUriFromQuery, toa.Config.ValidPostLogoutRedirectUris, toa.RedirectUriWildcardsEnabled)
-		if err != nil {
-			toa.logger.Log(logging.LevelError, "Post-logout redirect rejected: %s", err.Error())
-			http.Error(rw, "Invalid redirect", http.StatusBadRequest)
-			return
-		}
-
-		if redirectUriFromQuery != "" {
-			redirectUri = toa.ensureAbsoluteUrl(req, redirectUriFromQuery)
-		}
+	redirectUri, err := toa.getPostLogoutRedirectUri(req)
+	if err != nil {
+		toa.logger.Log(logging.LevelError, "Post-logout redirect rejected: %s", err.Error())
+		http.Error(rw, "Invalid redirect", http.StatusBadRequest)
+		return
 	}
 
 	state := &oidc.OidcState{
@@ -1172,6 +1174,40 @@ func (toa *Gatepost) handleLogout(rw http.ResponseWriter, req *http.Request, ses
 	}.Encode()
 
 	http.Redirect(rw, req, endSessionURL.String(), http.StatusFound)
+}
+
+// No id_token_hint exists to end a provider session; caller already cleared the session cookie.
+func (toa *Gatepost) handleLogoutWithoutSession(rw http.ResponseWriter, req *http.Request) {
+	toa.logger.Log(logging.LevelInfo, "Logout requested without a valid session. Skipping logout at the provider.")
+
+	redirectUri, err := toa.getPostLogoutRedirectUri(req)
+	if err != nil {
+		toa.logger.Log(logging.LevelError, "Post-logout redirect rejected: %s", err.Error())
+		http.Error(rw, "Invalid redirect", http.StatusBadRequest)
+		return
+	}
+
+	http.Redirect(rw, req, redirectUri, http.StatusFound)
+}
+
+func (toa *Gatepost) getPostLogoutRedirectUri(req *http.Request) (string, error) {
+	redirectUriFromQuery := req.URL.Query().Get("redirect_uri")
+	if redirectUriFromQuery == "" {
+		redirectUriFromQuery = req.URL.Query().Get("post_logout_redirect_uri")
+	}
+
+	if redirectUriFromQuery != "" {
+		validatedUri, err := utils.ValidateRedirectUri(redirectUriFromQuery, toa.Config.ValidPostLogoutRedirectUris, toa.RedirectUriWildcardsEnabled)
+		if err != nil {
+			return "", err
+		}
+
+		if validatedUri != "" {
+			return toa.ensureAbsoluteUrl(req, validatedUri), nil
+		}
+	}
+
+	return toa.ensureAbsoluteUrl(req, toa.Config.PostLogoutRedirectUri), nil
 }
 
 func secureStringEqual(a, b string) bool {
