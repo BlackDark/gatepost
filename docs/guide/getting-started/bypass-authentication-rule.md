@@ -48,7 +48,7 @@ The following rules are available:
 Path rules (`Path`, `PathPrefix`, `PathRegexp`) evaluate the path as received by the middleware.
 To prevent path traversal mismatches such as `/public/../admin` or `/public/..;/admin` (which some upstreams resolve to `/admin`),
 any rule containing a path matcher fails closed and never matches requests whose path contains dot segments (`.`, `..`, including with path parameters like `..;`),
-backslashes, or leftover percent-encoded separators (`%2e`, `%2f`, `%5c`, `%3b`). Such requests always require authentication.
+backslashes, or leftover percent-encoded separators (`%2e`, `%2f`, `%5c`, `%3b`). Such requests cannot bypass authentication through this rule; the configured `unauthenticatedBehavior` still applies.
 
 Prefer anchored regular expressions (e.g. `^/public/`) for `PathRegexp` and keep Traefik's `sanitizePath` option enabled (the default).
 :::
