@@ -26,4 +26,4 @@ Follows https://github.com/BlackDark/agent-presets/blob/main/stack/core.md. Devi
 
 - Conventional Commits, one topic per PR; squash unless commits need separate review; `--force-with-lease` only on own branches.
 - Tools from `mise.toml`; no global installs.
-- No image publishing or release tags from local sessions.
+- No image publishing or release tags from local sessions; releases are managed by `release-please` (`.github/workflows/release-please.yml` → `.github/workflows/release.yml`).

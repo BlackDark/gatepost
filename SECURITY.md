@@ -8,17 +8,8 @@ Report fork-specific issues to **this** project, not to upstream.
 
 ## Supported Versions
 
-Only the current minor series receives security updates. Older series are not
-patched; upgrade to a supported series before reporting an issue against one.
-
-| Version | Supported |
-|---------|-----------|
-| `v0.22.x` | ✅ |
-| `v0.21.x` | ✅ |
-| `v0.20.x` | ✅ |
-| `< v0.20.0` | ❌ |
-
-Please update regularly and watch for new releases.
+Only the latest release receives security updates. Older releases are not
+patched; upgrade to the latest release before reporting an issue.
 
 ## Reporting a Vulnerability
 
