@@ -482,8 +482,7 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	// Clear the session cookie
 	_ = clearChunkedCookie(toa.Config, rw, req, getSessionCookieName(toa.Config))
 
-	// Without a session there is nothing to end at the provider. Don't trigger a
-	// login flow just to land back on the logout route.
+	// Avoid handleUnauthenticated triggering a login that returns straight to LogoutUri.
 	if toa.pathMatchesConfiguredRoute(req, toa.Config.LogoutUri) {
 		toa.handleLogoutWithoutSession(rw, req)
 		return
@@ -1177,10 +1176,7 @@ func (toa *Gatepost) handleLogout(rw http.ResponseWriter, req *http.Request, ses
 	http.Redirect(rw, req, endSessionURL.String(), http.StatusFound)
 }
 
-// handleLogoutWithoutSession handles a logout request when no valid session
-// exists (for example, after expiration or logout in another tab). Without an
-// id_token_hint there is no provider session to terminate, so redirect directly
-// to the post-logout destination. The caller has already cleared the cookie.
+// No id_token_hint exists to end a provider session; caller already cleared the session cookie.
 func (toa *Gatepost) handleLogoutWithoutSession(rw http.ResponseWriter, req *http.Request) {
 	toa.logger.Log(logging.LevelInfo, "Logout requested without a valid session. Skipping logout at the provider.")
 
@@ -1194,9 +1190,6 @@ func (toa *Gatepost) handleLogoutWithoutSession(rw http.ResponseWriter, req *htt
 	http.Redirect(rw, req, redirectUri, http.StatusFound)
 }
 
-// getPostLogoutRedirectUri resolves the destination after logout: a validated
-// redirect_uri or post_logout_redirect_uri query parameter, or the configured
-// PostLogoutRedirectUri.
 func (toa *Gatepost) getPostLogoutRedirectUri(req *http.Request) (string, error) {
 	redirectUriFromQuery := req.URL.Query().Get("redirect_uri")
 	if redirectUriFromQuery == "" {

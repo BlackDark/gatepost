@@ -83,9 +83,7 @@ func TestServeHTTP_BypassRuleIgnoredForDotSegmentPaths(t *testing.T) {
 	}
 }
 
-// Send raw, non-normalized HTTP/1.1 request lines over TCP to verify the
-// middleware fails closed on ambiguous paths even when an upstream proxy does
-// not sanitize the request path first.
+// http.Client cleans dot segments before sending; write raw request lines over TCP.
 func TestServeHTTP_BypassRuleRawHTTPRejectsAmbiguousPaths(t *testing.T) {
 	toa, closeServer := newForwardPathTestAuth(t)
 	defer closeServer()

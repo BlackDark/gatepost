@@ -45,11 +45,7 @@ func ParseRequestCondition(rule string) (*RequestCondition, error) {
 
 	return &RequestCondition{
 		Match: func(logger *logging.Logger, request *http.Request) bool {
-			// Path rules match the path as received. If the path contains segments
-			// an upstream may resolve differently (e.g. "..", "..;", backslashes, or
-			// leftover percent-encoded separators), a path rule could match a
-			// different resource than the one actually served. Fail closed regardless
-			// of how the rule is combined or negated.
+			// Fail closed at the top level so negated or combined path rules cannot match paths an upstream may normalize differently.
 			if usesPath && isAmbiguousPath(request.URL.Path) {
 				logger.Log(logging.LevelDebug, "Rule not matched: request path %q is not canonical.", request.URL.Path)
 				return false
@@ -66,7 +62,6 @@ type requestConditionTree struct {
 	// It is therefore mutually exclusive with left and right.
 	matcher func(logger *logging.Logger, request *http.Request) bool
 
-	// isPathMatcher is true if matcher evaluates the request path.
 	isPathMatcher bool
 
 	// operator to combine the evaluation of left and right leaves.
@@ -107,10 +102,6 @@ func (m *requestConditionTree) usesPath() bool {
 	return m.isPathMatcher || m.left.usesPath() || m.right.usesPath()
 }
 
-// isAmbiguousPath reports whether the decoded request path contains dot segments
-// (including when followed by path parameters like "..;"), backslashes, or
-// leftover percent-encoded separators. Upstreams may normalize such paths to a
-// different resource than the one matched by a path rule.
 func isAmbiguousPath(p string) bool {
 	if strings.Contains(p, "\\") {
 		return true

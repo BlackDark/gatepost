@@ -43,8 +43,6 @@ func assertSessionCookieCleared(t *testing.T, rw *httptest.ResponseRecorder, coo
 	t.Errorf("expected session cookie %q to be cleared, got Set-Cookie %v", cookieName, rw.Header().Values("Set-Cookie"))
 }
 
-// A logout request without a valid session must not trigger a login flow
-// (which would return to /logout and log the user out immediately).
 func TestServeHTTP_LogoutWithoutSessionRedirectsToPostLogoutRedirectUri(t *testing.T) {
 	for _, behavior := range []string{"Challenge", "Auto", "Unauthorized", "Forward"} {
 		for _, cookie := range []string{"", "not-a-valid-session"} {
