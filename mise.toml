@@ -1,5 +1,5 @@
 [tools]
-go = "1.26.11"
+go = "1.27.4"
 golangci-lint = "2.15.0"
 bun = "1.4.4"
 actionlint = "1.7.12"
