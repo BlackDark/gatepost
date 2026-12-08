@@ -14,6 +14,13 @@ run = [
   "cd cmd/gatepost-extauthz && go test -count=1 -race ./...",
 ]
 
+[tasks.tidy]
+description = "Fail when either Go module's go.mod/go.sum is not tidy"
+run = [
+  "go mod tidy -diff",
+  "cd cmd/gatepost-extauthz && go mod tidy -diff",
+]
+
 [tasks.lint]
 description = "Format, vet, and lint both Go modules"
 run = [
@@ -37,4 +44,4 @@ run = "cd e2e && bun install --frozen-lockfile --ignore-scripts && bun run lint"
 
 [tasks.check]
 description = "All non-Docker code checks"
-depends = ["test", "lint", "vulncheck", "lint:e2e"]
+depends = ["tidy", "test", "lint", "vulncheck", "lint:e2e"]
