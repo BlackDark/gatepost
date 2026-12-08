@@ -12,7 +12,7 @@
   platformAutomerge: true, // Green PRs merge even on a stale base on purpose; merge queue optional later (agent-presets stack/ci.md).
   rebaseWhen: "conflicted", // Keep merges cheap; platform automerge stays off without up-to-date enforcement.
   separateMultipleMajor: true,
-  postUpdateOptions: ["gomodTidy", "gomodUpdateImportPaths"],
+  postUpdateOptions: ["gomodTidy", "gomodTidyAll", "gomodUpdateImportPaths"],
   automergeType: "pr",
   // vendor/ is refreshed locally; Renovate cannot run that step.
   ignorePaths: ["**/node_modules/**", "**/vendor/**"],
