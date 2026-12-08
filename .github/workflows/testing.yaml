@@ -53,6 +53,10 @@ jobs:
           go mod verify
           git -C ../.. diff --exit-code -- cmd/gatepost-extauthz/go.mod cmd/gatepost-extauthz/go.sum
 
+      # Renovate tidies one module per run; extauthz replaces the root module, so
+      # it drifts whenever the root bumps a shared dependency.
+      - run: mise run tidy
+
       # ./... and -race are load-bearing; see mise.toml. The same local and CI
       # command builds and tests the root module and gatepost-extauthz.
       - run: mise run test
