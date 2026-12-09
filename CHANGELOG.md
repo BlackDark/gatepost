@@ -12,6 +12,14 @@ during the fork are not enumerated.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5](https://github.com/BlackDark/gatepost/compare/v0.1.4...v0.1.5) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/golang-jwt/jwt/v5 to v5.4.0 ([#67](https://github.com/BlackDark/gatepost/issues/67)) ([f359e3b](https://github.com/BlackDark/gatepost/commit/f359e3b336d4d63169a1b8aa828b32a1976f95c1))
+* **renovate:** tidy every Go module after updates ([0b4302b](https://github.com/BlackDark/gatepost/commit/0b4302b38d33003c2769ea0f23f220c4dc70d2e0))
+
 ## [0.1.4](https://github.com/BlackDark/gatepost/compare/v0.1.3...v0.1.4) (2026-12-06)
 
 
