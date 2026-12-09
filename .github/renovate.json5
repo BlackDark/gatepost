@@ -12,9 +12,9 @@
   platformAutomerge: true, // Green PRs merge even on a stale base on purpose; merge queue optional later (agent-presets stack/ci.md).
   rebaseWhen: "conflicted", // Keep merges cheap; platform automerge stays off without up-to-date enforcement.
   separateMultipleMajor: true,
-  postUpdateOptions: ["gomodTidy", "gomodTidyAll", "gomodUpdateImportPaths"],
+  postUpdateOptions: ["gomodUpdateImportPaths"], // gomodTidyAll comes from go.json5
   automergeType: "pr",
-  // vendor/ is refreshed locally; Renovate cannot run that step.
+  // Renovate refreshes vendor/ after go.mod updates; the vendored sources are not manifests.
   ignorePaths: ["**/node_modules/**", "**/vendor/**"],
   packageRules: [
     // Same group slug as go.json5, widened to 0.x and indirect modules (golang.org/x/*,
