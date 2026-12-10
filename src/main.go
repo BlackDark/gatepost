@@ -302,14 +302,14 @@ func lastForwardedValue(value string) string {
 	return value
 }
 
+// GetAbsoluteCallbackURL always returns a copy of the configured callback URL
+// so callers may modify it without mutating the shared CallbackURL.
 func (toa *Gatepost) GetAbsoluteCallbackURL(req *http.Request) *url.URL {
-	if utils.UrlIsAbsolute(toa.CallbackURL) {
-		return toa.CallbackURL
-	}
-
 	abs := *toa.CallbackURL
-	abs.Scheme = toa.requestScheme(req)
-	abs.Host = toa.requestHost(req)
+	if !utils.UrlIsAbsolute(&abs) {
+		abs.Scheme = toa.requestScheme(req)
+		abs.Host = toa.requestHost(req)
+	}
 	return &abs
 }
 
@@ -1738,9 +1738,7 @@ func (toa *Gatepost) redirectToProvider(rw http.ResponseWriter, req *http.Reques
 func (toa *Gatepost) doubleRedirectToProvider(rw http.ResponseWriter, req *http.Request, redirectUrl string, isChallenge bool) {
 	toa.logger.Log(logging.LevelDebug, "double-redirect to IdP via callback host=%s returnTo=%s", req.Host, redirectUrl)
 
-	// Copy before writing the query. For an absolute callback,
-	// GetAbsoluteCallbackURL returns the shared CallbackURL pointer.
-	callbackURL := *toa.GetAbsoluteCallbackURL(req)
+	callbackURL := toa.GetAbsoluteCallbackURL(req)
 
 	state := oidc.OidcState{
 		Action:      "RedirectThenLogin",
