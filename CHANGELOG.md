@@ -12,6 +12,13 @@ during the fork are not enumerated.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6](https://github.com/BlackDark/gatepost/compare/v0.1.5...v0.1.6) (2026-12-10)
+
+
+### Bug Fixes
+
+* always return a copy from GetAbsoluteCallbackURL ([#73](https://github.com/BlackDark/gatepost/issues/73)) ([0ab2fee](https://github.com/BlackDark/gatepost/commit/0ab2fee055711bf0bf4813ff04d1bdcbf689b78b))
+
 ## [0.1.5](https://github.com/BlackDark/gatepost/compare/v0.1.4...v0.1.5) (2026-12-09)
 
 
