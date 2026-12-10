@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -736,5 +737,113 @@ func TestHandleCallback_RejectsMissingCsrfCookie(t *testing.T) {
 	toa.handleCallback(rw, req)
 	if rw.Code != http.StatusForbidden {
 		t.Fatalf("status=%d want 403", rw.Code)
+	}
+}
+
+func TestGetAbsoluteCallbackURL_AlwaysReturnsCopy(t *testing.T) {
+	tests := []struct {
+		name        string
+		callbackURI string
+		wantURL     string
+	}{
+		{
+			name:        "absolute",
+			callbackURI: "https://auth.example.com/oidc/callback",
+			wantURL:     "https://auth.example.com/oidc/callback",
+		},
+		{
+			name:        "relative",
+			callbackURI: "/oidc/callback",
+			wantURL:     "https://app.example.com/oidc/callback",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			toa := newPkceTestAuth(t)
+			callback, err := url.Parse(tc.callbackURI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			toa.CallbackURL = callback
+
+			got := toa.GetAbsoluteCallbackURL(httpsRequest("https://app.example.com/page"))
+			if got == toa.CallbackURL {
+				t.Fatal("GetAbsoluteCallbackURL returned the shared CallbackURL pointer")
+			}
+			if got.String() != tc.wantURL {
+				t.Fatalf("GetAbsoluteCallbackURL=%q want %q", got.String(), tc.wantURL)
+			}
+
+			got.RawQuery = "state=mutated"
+			got.Fragment = "frag"
+			got.Path = "/mutated"
+
+			if toa.CallbackURL.String() != tc.callbackURI {
+				t.Fatalf("mutating returned URL changed CallbackURL: got %q want %q", toa.CallbackURL.String(), tc.callbackURI)
+			}
+		})
+	}
+}
+
+func TestDoubleRedirect_DoesNotMutateAbsoluteCallbackURL(t *testing.T) {
+	for _, usePkce := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pkce_%v", usePkce), func(t *testing.T) {
+			toa := newPkceTestAuth(t)
+			toa.Config.Provider.UsePkceBool = usePkce
+
+			callback, err := url.Parse("https://login.example.com/oidc/callback")
+			if err != nil {
+				t.Fatal(err)
+			}
+			toa.CallbackURL = callback
+
+			for i := 0; i < 2; i++ {
+				rw := httptest.NewRecorder()
+				req := httpsRequest("https://app.example.com/page")
+
+				if !toa.needsDoubleRedirect(req) {
+					t.Fatal("expected a double redirect")
+				}
+				toa.doubleRedirectToProvider(rw, req, "https://app.example.com/page", false)
+
+				firstHop, err := url.Parse(rw.Header().Get("Location"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := firstHop.Scheme + "://" + firstHop.Host + firstHop.Path; got != "https://login.example.com/oidc/callback" {
+					t.Fatalf("iteration %d: first hop went to %q", i, got)
+				}
+				state, err := oidc.UnsealState(firstHop.Query().Get("state"), toa.Config.Secret)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if state.Action != "RedirectThenLogin" {
+					t.Fatalf("iteration %d: first hop action=%q", i, state.Action)
+				}
+				if toa.CallbackURL.RawQuery != "" || toa.CallbackURL.String() != "https://login.example.com/oidc/callback" {
+					t.Fatalf("iteration %d: configured callback URL was mutated: %q", i, toa.CallbackURL.String())
+				}
+
+				rw = httptest.NewRecorder()
+				req = httpsRequest(firstHop.String())
+				toa.redirectToProvider(rw, req, "https://app.example.com/page", false)
+
+				authURL, err := url.Parse(rw.Header().Get("Location"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := authURL.Query().Get("redirect_uri"); got != "https://login.example.com/oidc/callback" {
+					t.Fatalf("iteration %d: redirect_uri=%q", i, got)
+				}
+				state, err = oidc.UnsealState(authURL.Query().Get("state"), toa.Config.Secret)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if state.Action != "Login" {
+					t.Fatalf("iteration %d: authorization state action=%q", i, state.Action)
+				}
+			}
+		})
 	}
 }
