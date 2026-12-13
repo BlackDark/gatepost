@@ -145,8 +145,15 @@ func GetFieldByTag(ival interface{}, tagName string, fieldNames []string) (inter
 	if val.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("field name %v is not found", strings.Join(fieldNames, "."))
 	}
-	fieldName := fieldNames[0]
-	rest := fieldNames[1:]
+	fieldName := ""
+	rest := make([]string, 0, len(fieldNames)-1)
+	for i, name := range fieldNames {
+		if i == 0 {
+			fieldName = name
+			continue
+		}
+		rest = append(rest, name)
+	}
 
 	valType := val.Type()
 	for i := 0; i < valType.NumField(); i++ {
