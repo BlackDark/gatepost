@@ -1,6 +1,6 @@
 module github.com/BlackDark/gatepost/cmd/gatepost-extauthz
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/BlackDark/gatepost v0.21.1
@@ -18,9 +18,9 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 // indirect
 	github.com/spyzhov/ajson v0.9.6 // indirect
-	golang.org/x/net v0.62.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
