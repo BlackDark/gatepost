@@ -3,7 +3,7 @@ services:
     depends_on:
       logto_postgres:
         condition: service_healthy
-    image: svhd/logto:latest@sha256:d5e208ce705cbcf7c79ddba421216eb65413d0b0531aa658fb22a4ba659be983
+    image: svhd/logto:latest@sha256:178f43826ac7fca253e1bb730ad6b18a969bec17894fd462ad655f8de4cd8bbf
     entrypoint: ["sh", "-c", "npm run cli db seed -- --swe && npm start"]
     ports:
       - 3001:3001
@@ -14,7 +14,7 @@ services:
       - ENDPOINT
       - ADMIN_ENDPOINT
   logto_postgres:
-    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    image: postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
     user: postgres
     environment:
       POSTGRES_USER: postgres
