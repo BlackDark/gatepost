@@ -1,6 +1,6 @@
 module github.com/BlackDark/gatepost/cmd/gatepost-extauthz
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/BlackDark/gatepost v0.21.1
