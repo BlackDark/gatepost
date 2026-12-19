@@ -114,7 +114,10 @@ func (toa *Gatepost) EnsureOidcDiscovery() error {
 	toa.Jwks = jwks
 	toa.logger.Log(logging.LevelDebug, "Fetching OIDC discovery document...")
 
-	oidcDiscoveryDocument, err := GetOidcDiscovery(toa.logger, toa.httpClient, parsedURL)
+	discoveryCtx, cancel := toa.oidcContext()
+	defer cancel()
+
+	oidcDiscoveryDocument, err := GetOidcDiscoveryContext(discoveryCtx, toa.logger, toa.httpClient, parsedURL)
 	if err != nil {
 		toa.logger.Log(logging.LevelError, "Error while retrieving discovery document: %s", err.Error())
 		return err
@@ -850,15 +853,17 @@ func (toa *Gatepost) attachHeaders(req *http.Request, session *session.SessionSt
 				}
 
 				var renderedValue bytes.Buffer
-				err := tpl.Execute(&renderedValue, evalContext)
-				if err != nil {
-					req.Header.Set(header.Name, err.Error())
+				if err := tpl.Execute(&renderedValue, evalContext); err != nil {
+					toa.logger.Log(logging.LevelWarn, "Failed to render Values template for header %q: %s", header.Name, err.Error())
+					req.Header.Del(header.Name)
+					continue
 				}
 
 				var values []string
-				err = json.Unmarshal(renderedValue.Bytes(), &values)
-				if err != nil {
-					req.Header.Set(header.Name, err.Error())
+				if err := json.Unmarshal(renderedValue.Bytes(), &values); err != nil {
+					toa.logger.Log(logging.LevelWarn, "Failed to decode Values JSON for header %q: %s", header.Name, err.Error())
+					req.Header.Del(header.Name)
+					continue
 				}
 
 				if len(values) > 0 {
@@ -1132,20 +1137,11 @@ func (toa *Gatepost) handleLogout(rw http.ResponseWriter, req *http.Request, ses
 
 	// https://openid.net/specs/openid-connect-rpinitiated-1_0.html
 
-	endSessionURL, err := url.Parse(toa.DiscoveryDocument.EndSessionEndpoint)
-	if err != nil {
-		toa.logger.Log(logging.LevelError, "Error while parsing the end_session_endpoint: %s", err.Error())
-		toa.internalError(rw, "Logout is temporarily unavailable", "parsing the end_session_endpoint", err)
-		return
-	}
-
 	// Revoke first: a failure here must never keep the user in a session they
 	// asked to end, so it is logged at WARN and logout continues either way.
 	if err := toa.revokeToken(req.Context(), session.RefreshToken); err != nil {
 		toa.logger.Log(logging.LevelWarn, "Token revocation failed, continuing with logout: %s", err.Error())
 	}
-
-	callbackUri := toa.GetAbsoluteCallbackURL(req).String()
 
 	redirectUri, err := toa.getPostLogoutRedirectUri(req)
 	if err != nil {
@@ -1153,6 +1149,22 @@ func (toa *Gatepost) handleLogout(rw http.ResponseWriter, req *http.Request, ses
 		http.Error(rw, "Invalid redirect", http.StatusBadRequest)
 		return
 	}
+
+	if toa.DiscoveryDocument == nil || toa.DiscoveryDocument.EndSessionEndpoint == "" {
+		toa.logger.Log(logging.LevelInfo, "Provider has no end_session_endpoint; clearing local session only.")
+		_ = clearChunkedCookie(toa.Config, rw, req, getSessionCookieName(toa.Config))
+		http.Redirect(rw, req, redirectUri, http.StatusFound)
+		return
+	}
+
+	endSessionURL, err := url.Parse(toa.DiscoveryDocument.EndSessionEndpoint)
+	if err != nil {
+		toa.logger.Log(logging.LevelError, "Error while parsing the end_session_endpoint: %s", err.Error())
+		toa.internalError(rw, "Logout is temporarily unavailable", "parsing the end_session_endpoint", err)
+		return
+	}
+
+	callbackUri := toa.GetAbsoluteCallbackURL(req).String()
 
 	state := &oidc.OidcState{
 		Action:      "Logout",

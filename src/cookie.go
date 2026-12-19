@@ -135,6 +135,11 @@ func clearChunkedCookie(config *config.Config, rw http.ResponseWriter, req *http
 	// session does not linger, and never widen the loop below with untrusted input.
 	if chunkCount == 0 {
 		http.SetCookie(rw, baseCookie)
+		if err != nil {
+			c := *baseCookie
+			c.Name = cookieName + ".Chunks"
+			http.SetCookie(rw, &c)
+		}
 	} else {
 		c := baseCookie
 		c.Name = cookieName + ".Chunks"

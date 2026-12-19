@@ -58,7 +58,7 @@ func (toa *Gatepost) oidcContext() (context.Context, context.CancelFunc) {
 // assertion equivalent). Providers commonly echo the whole request back in their
 // error body, so the configured secret is scrubbed by value and any other value
 // under these keys is scrubbed by key.
-var secretValuePattern = regexp.MustCompile(`(?i)("?(?:client_secret|client_assertion|client_assertion_type)"?\s*[:=]\s*"?)([^"&,\s}]+)`)
+var secretValuePattern = regexp.MustCompile(`(?i)("?(?:client_secret|client_assertion|client_assertion_type|refresh_token|access_token|id_token|code_verifier)"?\s*[:=]\s*"?)([^"&,\s}]+)`)
 
 // capIdcErrorBody truncates and scrubs an IDP error body so it can be logged
 // safely. Providers routinely echo the request parameters back in the error,
@@ -214,7 +214,7 @@ func (toa *Gatepost) renewTokenContext(ctx context.Context, refreshToken string)
 		"client_id":     {toa.Config.Provider.ClientId},
 		"scope":         {strings.Join(toa.Config.Scopes, " ")},
 		"refresh_token": {refreshToken},
-		"resources":     toa.Config.RequestedResources,
+		"resource":      toa.Config.RequestedResources,
 	}
 
 	if toa.Config.Provider.ClientSecret != "" {
@@ -426,7 +426,9 @@ func (toa *Gatepost) introspectTokenContext(ctx context.Context, token string) (
 	}
 
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
-	req.SetBasicAuth(toa.Config.Provider.ClientId, toa.Config.Provider.ClientSecret)
+	if toa.ClientJwtPrivateKey == nil {
+		req.SetBasicAuth(toa.Config.Provider.ClientId, toa.Config.Provider.ClientSecret)
+	}
 
 	resp, err := toa.httpClient.Do(req)
 	if err != nil {
@@ -541,12 +543,19 @@ func (toa *Gatepost) revokeToken(ctx context.Context, refreshToken string) error
 }
 
 func (toa *Gatepost) getClientAssertionJwtToken() (string, error) {
+	jti, err := randomBytesInHex(16)
+	if err != nil {
+		return "", err
+	}
+
+	now := time.Now()
 	claims := jwt.MapClaims{
 		"iss": toa.Config.Provider.ClientId,
 		"sub": toa.Config.Provider.ClientId,
 		"aud": toa.Config.Provider.Url,
-		"iat": time.Now().Unix(),
-		"exp": time.Now().Add(5 * time.Minute).Unix(),
+		"jti": jti,
+		"iat": now.Unix(),
+		"exp": now.Add(5 * time.Minute).Unix(),
 	}
 
 	assertionToken := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)

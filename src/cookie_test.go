@@ -373,8 +373,20 @@ func TestClearChunkedCookieHostileChunkCountIsBounded(t *testing.T) {
 			// Error may be returned, but it must never be more than the bounded pair.
 			_ = clearChunkedCookie(cfg, rw, req, name)
 
-			if got := len(rw.HeaderMap.Values("Set-Cookie")); got > 2 {
-				t.Fatalf("emitted %d Set-Cookie headers for Chunks=%q, want <= 2", got, hostile)
+			if got := len(rw.HeaderMap.Values("Set-Cookie")); got != 2 {
+				t.Fatalf("emitted %d Set-Cookie headers for Chunks=%q, want 2 (base + .Chunks)", got, hostile)
+			}
+			var expiredBase, expiredChunks bool
+			for _, raw := range rw.HeaderMap.Values("Set-Cookie") {
+				if strings.HasPrefix(raw, name+"=;") {
+					expiredBase = true
+				}
+				if strings.HasPrefix(raw, name+".Chunks=;") {
+					expiredChunks = true
+				}
+			}
+			if !expiredBase || !expiredChunks {
+				t.Fatalf("expected both base and .Chunks cookies to be expired, got %v", rw.HeaderMap.Values("Set-Cookie"))
 			}
 		})
 	}

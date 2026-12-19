@@ -322,6 +322,13 @@ func TestIsHtmlRequest(t *testing.T) {
 	if IsHtmlRequest(req) {
 		t.Fail()
 	}
+
+	req, _ = http.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Add("Accept", "application/json;q=0.5")
+	req.Header.Add("Accept", "text/html;q=1.0")
+	if !IsHtmlRequest(req) {
+		t.Fail()
+	}
 }
 
 const testSecret32 = "0123456789abcdef0123456789abcdef"

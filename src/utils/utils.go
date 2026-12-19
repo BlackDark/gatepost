@@ -482,7 +482,7 @@ func ParseAcceptHeader(raw string) []AcceptType {
 }
 
 func IsHtmlRequest(req *http.Request) bool {
-	acceptTypes := ParseAcceptHeader(req.Header.Get("Accept"))
+	acceptTypes := ParseAcceptHeader(strings.Join(req.Header.Values("Accept"), ","))
 
 	if len(acceptTypes) == 0 {
 		// Assume it's not an HTML request if no Accept header is present

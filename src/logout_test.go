@@ -97,3 +97,25 @@ func TestServeHTTP_LogoutWithoutSessionRejectsUnlistedRedirectUri(t *testing.T) 
 		t.Fatalf("status=%d Location=%q, want %d", rw.Code, rw.Header().Get("Location"), http.StatusBadRequest)
 	}
 }
+
+func TestHandleLogout_EmptyEndSessionEndpointClearsCookieAndRedirectsLocally(t *testing.T) {
+	toa := newLogoutWithoutSessionTestAuth(t, "Challenge")
+	toa.DiscoveryDocument.EndSessionEndpoint = ""
+	cookieName := getSessionCookieName(toa.Config)
+
+	req := newLogoutTestRequest("/logout", cookieName, "sealed-cookie")
+	rw := httptest.NewRecorder()
+	toa.handleLogout(rw, req, &session.SessionState{
+		Id:      "s1",
+		IdToken: "secret-id-token-must-not-leak",
+	})
+
+	if rw.Code != http.StatusFound {
+		t.Fatalf("status=%d, want %d", rw.Code, http.StatusFound)
+	}
+	location := rw.Header().Get("Location")
+	if location != "https://app.example.com/bye" {
+		t.Fatalf("Location=%q, want %q", location, "https://app.example.com/bye")
+	}
+	assertSessionCookieCleared(t, rw, cookieName)
+}
