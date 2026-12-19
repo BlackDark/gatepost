@@ -6,8 +6,10 @@ services:
       - 1411:1411
     environment:
       APP_URL: http://localhost:1411
+      ENCRYPTION_KEY: pocket-id-dev-encryption-key-not-for-prod
     volumes:
       - "pocketId_data:/app/data"
+      - "pocketId_cache:/app/cache"
 
   traefik:
     image: "traefik:v3.8.2@sha256:2726607832a1f9475c4b011547ccc27bba3d29bca70841696e46fd3f3cdaf267"
@@ -29,3 +31,4 @@ services:
 
 volumes:
   pocketId_data:
+  pocketId_cache:
