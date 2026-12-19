@@ -275,3 +275,29 @@ func TestCheck_OkResponseIsADiffAgainstTheOriginalRequest(t *testing.T) {
 		t.Errorf("append action=%v, want OVERWRITE_IF_EXISTS_OR_ADD so the client value is replaced", h.GetAppendAction())
 	}
 }
+
+func TestBuildHTTPRequest_SetsTLSFromSchemeAndValidatesPath(t *testing.T) {
+	httpsReq, err := buildHTTPRequest(context.Background(), newCheckRequest("GET", "https", "app.example.com", "/app", nil))
+	if err != nil {
+		t.Fatalf("https buildHTTPRequest: %v", err)
+	}
+	if httpsReq.TLS == nil {
+		t.Fatal("expected non-nil TLS for https scheme")
+	}
+
+	httpReq, err := buildHTTPRequest(context.Background(), newCheckRequest("GET", "http", "app.example.com", "/app", nil))
+	if err != nil {
+		t.Fatalf("http buildHTTPRequest: %v", err)
+	}
+	if httpReq.TLS != nil {
+		t.Fatal("expected nil TLS for http scheme")
+	}
+
+	if _, err := buildHTTPRequest(context.Background(), newCheckRequest("GET", "https", "app.example.com", "@evil.example.com/steal", nil)); err == nil {
+		t.Fatal("expected error for path without leading slash")
+	}
+
+	if _, err := buildHTTPRequest(context.Background(), newCheckRequest("GET", "javascript", "app.example.com", "/app", nil)); err == nil {
+		t.Fatal("expected error for unsupported scheme")
+	}
+}

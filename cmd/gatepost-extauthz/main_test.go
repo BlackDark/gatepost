@@ -218,3 +218,32 @@ func TestParseTrustedProxies_Invalid(t *testing.T) {
 		t.Fatal("expected error for invalid entry")
 	}
 }
+
+func TestForwardedRequest_SetsTLSFromTrustedForwardedProto(t *testing.T) {
+	trusted, err := parseTrustedProxies("10.0.0.0/24")
+	if err != nil {
+		t.Fatalf("parseTrustedProxies: %v", err)
+	}
+
+	var gotTLS bool
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotTLS = r.TLS != nil
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "http://auth-server/", nil)
+	req.RemoteAddr = "10.0.0.5:443"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	forwardedRequest(trusted, next).ServeHTTP(httptest.NewRecorder(), req)
+	if !gotTLS {
+		t.Fatal("expected req.TLS to be set when trusted proxy sends X-Forwarded-Proto: https")
+	}
+
+	untrustedReq := httptest.NewRequest(http.MethodGet, "http://auth-server/", nil)
+	untrustedReq.RemoteAddr = "203.0.113.7:443"
+	untrustedReq.Header.Set("X-Forwarded-Proto", "https")
+	forwardedRequest(trusted, next).ServeHTTP(httptest.NewRecorder(), untrustedReq)
+	if gotTLS {
+		t.Fatal("expected req.TLS to remain nil for untrusted peer")
+	}
+}
