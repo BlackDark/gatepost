@@ -404,14 +404,21 @@ func TestClearChunkedCookieMaxChunks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Chunks header + one expiry per chunk.
-	if got, want := len(rw.HeaderMap.Values("Set-Cookie")), MaxSessionCookieChunks+1; got != want {
+	// Base cookie + Chunks header + one expiry per chunk.
+	if got, want := len(rw.HeaderMap.Values("Set-Cookie")), MaxSessionCookieChunks+2; got != want {
 		t.Fatalf("emitted %d Set-Cookie headers, want %d", got, want)
 	}
+	var expiredBase bool
 	for _, raw := range rw.HeaderMap.Values("Set-Cookie") {
+		if strings.HasPrefix(raw, name+"=;") {
+			expiredBase = true
+		}
 		if !strings.Contains(strings.ToLower(raw), "max-age=0") && !strings.Contains(strings.ToLower(raw), "max-age=-1") {
 			t.Fatalf("expected expired cookie, got %s", raw)
 		}
+	}
+	if !expiredBase {
+		t.Fatalf("expected base cookie %q to be expired alongside chunked cookies", name)
 	}
 }
 

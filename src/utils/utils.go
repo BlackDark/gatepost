@@ -460,10 +460,40 @@ func ParseAcceptType(raw string) AcceptType {
 	}
 }
 
+func splitAcceptHeader(raw string) []string {
+	var parts []string
+	inQuotes := false
+	escaped := false
+	start := 0
+
+	for i := 0; i < len(raw); i++ {
+		if escaped {
+			escaped = false
+			continue
+		}
+		switch raw[i] {
+		case '\\':
+			if inQuotes {
+				escaped = true
+			}
+		case '"':
+			inQuotes = !inQuotes
+		case ',':
+			if !inQuotes {
+				parts = append(parts, raw[start:i])
+				start = i + 1
+			}
+		}
+	}
+
+	parts = append(parts, raw[start:])
+	return parts
+}
+
 func ParseAcceptHeader(raw string) []AcceptType {
 	var acceptTypes []AcceptType
 
-	for _, part := range strings.Split(raw, ",") {
+	for _, part := range splitAcceptHeader(raw) {
 		acceptType := ParseAcceptType(part)
 
 		if acceptType.Type == "" {
@@ -484,8 +514,8 @@ func ParseAcceptHeader(raw string) []AcceptType {
 func IsHtmlRequest(req *http.Request) bool {
 	acceptTypes := ParseAcceptHeader(strings.Join(req.Header.Values("Accept"), ","))
 
-	if len(acceptTypes) == 0 {
-		// Assume it's not an HTML request if no Accept header is present
+	if len(acceptTypes) == 0 || acceptTypes[0].Weight <= 0 {
+		// Assume it's not an HTML request if no acceptable media type is present
 		return false
 	}
 

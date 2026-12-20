@@ -329,6 +329,20 @@ func TestIsHtmlRequest(t *testing.T) {
 	if !IsHtmlRequest(req) {
 		t.Fail()
 	}
+
+	req, _ = http.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Add("Accept", "application/json;q=0.5")
+	req.Header.Add("Accept", `application/example;profile="abc,text/html,def"`)
+	if IsHtmlRequest(req) {
+		t.Fatal("quoted comma inside media-type parameter must not create a text/html entry")
+	}
+
+	req, _ = http.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Add("Accept", "")
+	req.Header.Add("Accept", "text/html;q=0")
+	if IsHtmlRequest(req) {
+		t.Fatal("text/html with q=0 must not be treated as an HTML request")
+	}
 }
 
 const testSecret32 = "0123456789abcdef0123456789abcdef"

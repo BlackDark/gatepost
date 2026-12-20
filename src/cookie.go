@@ -130,25 +130,29 @@ func clearChunkedCookie(config *config.Config, rw http.ResponseWriter, req *http
 	baseCookie.Value = ""
 	makeCookieExpireImmediately(baseCookie)
 
+	// Always expire the base cookie so a session that grew from single-cookie to
+	// chunked cannot leave an older base ticket behind after logout.
+	http.SetCookie(rw, baseCookie)
+
 	// An unreadable or hostile chunk count is treated as "no chunks": we still expire
-	// the base cookie and the count cookie (a bounded two headers) so a rejected
-	// session does not linger, and never widen the loop below with untrusted input.
+	// the count cookie (a bounded two headers) so a rejected session does not linger,
+	// and never widen the loop below with untrusted input.
 	if chunkCount == 0 {
-		http.SetCookie(rw, baseCookie)
 		if err != nil {
 			c := *baseCookie
 			c.Name = cookieName + ".Chunks"
 			http.SetCookie(rw, &c)
 		}
-	} else {
-		c := baseCookie
-		c.Name = cookieName + ".Chunks"
-		http.SetCookie(rw, c)
+		return err
+	}
 
-		for i := 0; i < chunkCount; i++ {
-			c.Name = fmt.Sprintf("%s.%d", cookieName, i+1)
-			http.SetCookie(rw, c)
-		}
+	c := *baseCookie
+	c.Name = cookieName + ".Chunks"
+	http.SetCookie(rw, &c)
+
+	for i := 0; i < chunkCount; i++ {
+		c.Name = fmt.Sprintf("%s.%d", cookieName, i+1)
+		http.SetCookie(rw, &c)
 	}
 
 	return err
