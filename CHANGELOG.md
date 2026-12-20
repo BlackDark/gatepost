@@ -12,6 +12,14 @@ during the fork are not enumerated.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.7](https://github.com/BlackDark/gatepost/compare/v0.1.6...v0.1.7) (2026-12-20)
+
+
+### Bug Fixes
+
+* **deps:** update module google.golang.org/grpc to v1.86.0 ([#84](https://github.com/BlackDark/gatepost/issues/84)) ([b24ee13](https://github.com/BlackDark/gatepost/commit/b24ee13805c87ae0249e3e48b3190d3049639746))
+* harden OIDC protocol, logout, cookie, and ext_authz handling ([#100](https://github.com/BlackDark/gatepost/issues/100)) ([ed8d80b](https://github.com/BlackDark/gatepost/commit/ed8d80bbbfaa3791311b9fa47e4ddc120a265321))
+
 ## [0.1.6](https://github.com/BlackDark/gatepost/compare/v0.1.5...v0.1.6) (2026-12-10)
 
 
