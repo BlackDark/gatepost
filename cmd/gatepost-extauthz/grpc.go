@@ -13,6 +13,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -94,12 +95,18 @@ func (s *grpcAuthServer) Check(ctx context.Context, req *authv3.CheckRequest) (*
 func buildHTTPRequest(ctx context.Context, req *authv3.CheckRequest) (*http.Request, error) {
 	httpAttrs := req.GetAttributes().GetRequest().GetHttp()
 
-	scheme := httpAttrs.GetScheme()
+	scheme := strings.ToLower(httpAttrs.GetScheme())
 	if scheme == "" {
 		scheme = "https"
 	}
+	if scheme != "http" && scheme != "https" {
+		return nil, fmt.Errorf("unsupported scheme %q", scheme)
+	}
 	host := httpAttrs.GetHost()
 	path := httpAttrs.GetPath()
+	if path != "" && !strings.HasPrefix(path, "/") {
+		return nil, errors.New("request path must start with /")
+	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, httpAttrs.GetMethod(), scheme+"://"+host+path, strings.NewReader(httpAttrs.GetBody()))
 	if err != nil {
@@ -107,6 +114,9 @@ func buildHTTPRequest(ctx context.Context, req *authv3.CheckRequest) (*http.Requ
 	}
 	httpReq.Host = host
 	httpReq.RequestURI = path
+	if scheme == "https" {
+		httpReq.TLS = &tls.ConnectionState{}
+	}
 
 	for key, value := range httpAttrs.GetHeaders() {
 		if key == ":authority" || key == ":method" || key == ":path" || key == ":scheme" {

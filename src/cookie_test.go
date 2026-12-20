@@ -373,8 +373,23 @@ func TestClearChunkedCookieHostileChunkCountIsBounded(t *testing.T) {
 			// Error may be returned, but it must never be more than the bounded pair.
 			_ = clearChunkedCookie(cfg, rw, req, name)
 
-			if got := len(rw.HeaderMap.Values("Set-Cookie")); got > 2 {
-				t.Fatalf("emitted %d Set-Cookie headers for Chunks=%q, want <= 2", got, hostile)
+			if got := len(rw.HeaderMap.Values("Set-Cookie")); got != 2 {
+				t.Fatalf("emitted %d Set-Cookie headers for Chunks=%q, want 2 (base + .Chunks)", got, hostile)
+			}
+			var expiredBase, expiredChunks bool
+			for _, raw := range rw.HeaderMap.Values("Set-Cookie") {
+				if !strings.Contains(strings.ToLower(raw), "max-age=0") && !strings.Contains(strings.ToLower(raw), "max-age=-1") {
+					t.Fatalf("expected expired cookie, got %s", raw)
+				}
+				if strings.HasPrefix(raw, name+"=;") {
+					expiredBase = true
+				}
+				if strings.HasPrefix(raw, name+".Chunks=;") {
+					expiredChunks = true
+				}
+			}
+			if !expiredBase || !expiredChunks {
+				t.Fatalf("expected both base and .Chunks cookies to be expired, got %v", rw.HeaderMap.Values("Set-Cookie"))
 			}
 		})
 	}
@@ -392,14 +407,21 @@ func TestClearChunkedCookieMaxChunks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Chunks header + one expiry per chunk.
-	if got, want := len(rw.HeaderMap.Values("Set-Cookie")), MaxSessionCookieChunks+1; got != want {
+	// Base cookie + Chunks header + one expiry per chunk.
+	if got, want := len(rw.HeaderMap.Values("Set-Cookie")), MaxSessionCookieChunks+2; got != want {
 		t.Fatalf("emitted %d Set-Cookie headers, want %d", got, want)
 	}
+	var expiredBase bool
 	for _, raw := range rw.HeaderMap.Values("Set-Cookie") {
+		if strings.HasPrefix(raw, name+"=;") {
+			expiredBase = true
+		}
 		if !strings.Contains(strings.ToLower(raw), "max-age=0") && !strings.Contains(strings.ToLower(raw), "max-age=-1") {
 			t.Fatalf("expected expired cookie, got %s", raw)
 		}
+	}
+	if !expiredBase {
+		t.Fatalf("expected base cookie %q to be expired alongside chunked cookies", name)
 	}
 }
 

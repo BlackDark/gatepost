@@ -2,12 +2,16 @@ package src
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/BlackDark/gatepost/src/config"
 	"github.com/BlackDark/gatepost/src/logging"
@@ -249,5 +253,128 @@ func TestAuthTimeFromClaims_JSONNumber(t *testing.T) {
 	got, ok := authTimeFromClaims(claims)
 	if !ok || got.Unix() != 1700000000 {
 		t.Fatalf("auth_time=%v ok=%v", got, ok)
+	}
+}
+
+func TestCapIdcErrorBody_ScrubsTokenParameters(t *testing.T) {
+	toa := newErrorBodyTestAuth(t)
+
+	body := []byte(`{"error":"invalid_grant","refresh_token":"rt-secret-123","access_token":"at-secret-456","id_token":"idt-secret-789","code_verifier":"pkce-secret-000"}`)
+
+	got := capIdcErrorBody(toa, body)
+
+	for _, leaked := range []string{"rt-secret-123", "at-secret-456", "idt-secret-789", "pkce-secret-000"} {
+		if strings.Contains(got, leaked) {
+			t.Fatalf("token material %q leaked into error body: %s", leaked, got)
+		}
+	}
+}
+
+func TestGetClientAssertionJwtToken_IncludesUniqueJti(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	toa := newErrorBodyTestAuth(t)
+	toa.ClientJwtPrivateKey = key
+	toa.Config.Provider.Url = "https://idp.example.com"
+	toa.Config.Provider.ClientJwtPrivateKeyId = "kid-1"
+
+	tok1, err := toa.getClientAssertionJwtToken()
+	if err != nil {
+		t.Fatalf("first assertion: %v", err)
+	}
+	tok2, err := toa.getClientAssertionJwtToken()
+	if err != nil {
+		t.Fatalf("second assertion: %v", err)
+	}
+
+	parseJti := func(raw string) string {
+		claims := jwt.MapClaims{}
+		parsed, err := jwt.ParseWithClaims(raw, claims, func(_ *jwt.Token) (any, error) {
+			return &key.PublicKey, nil
+		})
+		if err != nil || !parsed.Valid {
+			t.Fatalf("parse assertion: %v", err)
+		}
+		jti, _ := claims["jti"].(string)
+		return jti
+	}
+
+	jti1 := parseJti(tok1)
+	jti2 := parseJti(tok2)
+	if jti1 == "" || jti2 == "" {
+		t.Fatalf("expected non-empty jti claims, got %q and %q", jti1, jti2)
+	}
+	if jti1 == jti2 {
+		t.Fatalf("expected unique jti per assertion, got duplicate %q", jti1)
+	}
+}
+
+func TestIntrospectToken_PrivateKeyJwtOmitsBasicAuth(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var gotAuthHeader string
+	var gotAssertionType string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuthHeader = r.Header.Get("Authorization")
+		if err := r.ParseForm(); err == nil {
+			gotAssertionType = r.Form.Get("client_assertion_type")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"active":true}`))
+	}))
+	defer srv.Close()
+
+	toa := newErrorBodyTestAuth(t)
+	toa.httpClient = srv.Client()
+	toa.ClientJwtPrivateKey = key
+	toa.Config.Provider.Url = srv.URL
+	toa.Config.Provider.ClientJwtPrivateKeyId = "kid-1"
+	toa.DiscoveryDocument = &oidc.OidcDiscovery{IntrospectionEndpoint: srv.URL}
+
+	active, _, err := toa.introspectToken("tok")
+	if err != nil || !active {
+		t.Fatalf("active=%v err=%v", active, err)
+	}
+	if gotAuthHeader != "" {
+		t.Fatalf("expected no Basic Authorization header when using private_key_jwt, got %q", gotAuthHeader)
+	}
+	if gotAssertionType != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" {
+		t.Fatalf("client_assertion_type=%q", gotAssertionType)
+	}
+}
+
+func TestRenewToken_SendsResourceParameter(t *testing.T) {
+	var gotResources []string
+	var gotPlural []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err == nil {
+			gotResources = r.Form["resource"]
+			gotPlural = r.Form["resources"]
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"new-at","expires_in":300}`))
+	}))
+	defer srv.Close()
+
+	toa := newErrorBodyTestAuth(t)
+	toa.httpClient = srv.Client()
+	toa.Config.Scopes = []string{"openid"}
+	toa.Config.RequestedResources = []string{"https://api.example.com"}
+	toa.DiscoveryDocument = &oidc.OidcDiscovery{TokenEndpoint: srv.URL}
+
+	if _, err := toa.renewToken("refresh-1"); err != nil {
+		t.Fatalf("renewToken: %v", err)
+	}
+	if len(gotResources) != 1 || gotResources[0] != "https://api.example.com" {
+		t.Fatalf("resource=%v, want [https://api.example.com]", gotResources)
+	}
+	if len(gotPlural) != 0 {
+		t.Fatalf("unexpected typo parameter resources=%v", gotPlural)
 	}
 }

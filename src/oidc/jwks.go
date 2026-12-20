@@ -185,6 +185,10 @@ func (h *JwksHandler) loadKeysContext(ctx context.Context, httpClient *http.Clie
 		return fmt.Errorf("JWKS request to %s returned status %d: %s", h.Url, resp.StatusCode, excerptForError(body))
 	}
 
+	if len(body) > maxJwksBodySize {
+		return fmt.Errorf("JWKS response exceeds %d bytes", maxJwksBodySize)
+	}
+
 	loaded := JwksKeys{}
 	if err := json.Unmarshal(body, &loaded); err != nil {
 		return err

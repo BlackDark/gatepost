@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
@@ -77,9 +78,6 @@ func main() {
 		}()
 	}
 
-	// Log the routing table so an operator can confirm which Host maps to which
-	// client without guessing from a 403, and so a mis-keyed config is visible in
-	// the startup log rather than only at request time.
 	fmt.Println("gatepost-extauthz: multi-client Host routing — restrict ingress to the gateway (NetworkPolicy); set TRUSTED_PROXIES narrowly for HTTP mode")
 	fmt.Printf("gatepost-extauthz listening on %s\n", listenAddr)
 	httpServer := &http.Server{
@@ -149,6 +147,14 @@ func forwardedRequest(trustedProxies []*net.IPNet, next http.Handler) http.Handl
 		}
 		if proto := lastForwardedValue(req.Header.Get("X-Forwarded-Proto")); proto != "" && validForwardedProto(proto) {
 			parsedURI.Scheme = proto
+			switch proto {
+			case "https", "wss":
+				if req.TLS == nil {
+					req.TLS = &tls.ConnectionState{}
+				}
+			case "http", "ws":
+				req.TLS = nil
+			}
 		}
 
 		req.URL = parsedURI
