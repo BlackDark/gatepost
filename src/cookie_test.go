@@ -378,6 +378,9 @@ func TestClearChunkedCookieHostileChunkCountIsBounded(t *testing.T) {
 			}
 			var expiredBase, expiredChunks bool
 			for _, raw := range rw.HeaderMap.Values("Set-Cookie") {
+				if !strings.Contains(strings.ToLower(raw), "max-age=0") && !strings.Contains(strings.ToLower(raw), "max-age=-1") {
+					t.Fatalf("expected expired cookie, got %s", raw)
+				}
 				if strings.HasPrefix(raw, name+"=;") {
 					expiredBase = true
 				}

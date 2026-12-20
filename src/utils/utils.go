@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"mime"
 	"net/http"
@@ -449,7 +450,7 @@ func ParseAcceptType(raw string) AcceptType {
 	// Take weight from the "q" parameter if it exists
 	if weightString, ok := params["q"]; ok {
 		weight, err = strconv.ParseFloat(weightString, 64)
-		if err != nil {
+		if err != nil || math.IsNaN(weight) || math.IsInf(weight, 0) {
 			return AcceptType{}
 		}
 	}
@@ -514,7 +515,7 @@ func ParseAcceptHeader(raw string) []AcceptType {
 func IsHtmlRequest(req *http.Request) bool {
 	acceptTypes := ParseAcceptHeader(strings.Join(req.Header.Values("Accept"), ","))
 
-	if len(acceptTypes) == 0 || acceptTypes[0].Weight <= 0 {
+	if len(acceptTypes) == 0 || !(acceptTypes[0].Weight > 0) || math.IsInf(acceptTypes[0].Weight, 0) {
 		// Assume it's not an HTML request if no acceptable media type is present
 		return false
 	}
