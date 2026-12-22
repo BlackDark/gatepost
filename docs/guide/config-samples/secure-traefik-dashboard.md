@@ -14,7 +14,7 @@ http:
       plugin:
         gatepost:
           logLevel: DEBUG
-          secret: "MLFs4TT99kOOq8h3UAVRtYoCTDYXiRcZ" # Please change this secret for your setup
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "${PROVIDER_URL}"
             clientId: "${CLIENT_ID}"

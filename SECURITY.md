@@ -58,7 +58,7 @@ and respond as capacity allows.
 | Initial assessment (valid / needs more info / not a vulnerability) | 10 business days |
 | Fix and released version, for confirmed Critical/High | 30 days |
 
-Fixes are recorded in [`CHANGELOG.md`](CHANGELOG.md) under **Security**, and the
+Fixes are recorded in [`CHANGELOG.md`](CHANGELOG.md), and the
 design rationale behind each hardening change is recorded in [`docs/adr/`](docs/adr/).
 
 ## Scope

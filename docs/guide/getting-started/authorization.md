@@ -11,7 +11,7 @@ As soon as a user is authenticated it is allowed to use the application, secured
 But you may have multiple applications and you may want to specify a more granular definition of who is allowed to access which application.
 This can be achieved using the plugin's `ClaimAssertion`s.
 
-When a user is authenticated, an `access_token` and an `id_token` is returned by the identity provider, a *session* is created and these tokens are stored within that session. By default the `access_token` is used but you can use the other one by setting [`tokenValidation`](./middleware-configuration.md#provider) to `IdToken`.
+When a user is authenticated, an `access_token` and an `id_token` is returned by the identity provider, a *session* is created and these tokens are stored within that session. By default the `id_token` is validated and its claims are used; change this with [`tokenValidation`](./middleware-configuration.md#provider).
 
 Both tokens are [*Json Web Tokens (JWT)*](https://jwt.io/) which can be decoded and made human-readable using [online tools](https://jwt.io/).
 When being decoded they're represented as a JSON-object where every property is called a *Claim*.
@@ -116,6 +116,7 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "https://your-idp.com"
             clientId: "<YourClientId>"
@@ -131,8 +132,8 @@ http:
 
 **Docker Labels**
 ```
-traefik.http.middlewares.oidc-auth.gatepost.authorization.assertClaims[0].name=roles"
-traefik.http.middlewares.oidc-auth.gatepost.authorization.assertClaims[0].anyOf=admin,media"
+traefik.http.middlewares.oidc-auth.plugin.gatepost.authorization.assertClaims[0].name=roles
+traefik.http.middlewares.oidc-auth.plugin.gatepost.authorization.assertClaims[0].anyOf=admin,media
 ```
 
 </TabItem>
@@ -218,7 +219,7 @@ Here are some more complex examples based on the following json structure. This 
           "price": 22.99,
           "title": "The Lord of the Rings"
         }
-      ],
+      ]
     }
   }
   ```
@@ -253,6 +254,7 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "https://your-idp.com"
             clientId: "<YourClientId>"

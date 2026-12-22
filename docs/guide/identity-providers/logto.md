@@ -33,6 +33,7 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "https://login.my-logto.com/oidc"
             clientId: "<YourAppId>"

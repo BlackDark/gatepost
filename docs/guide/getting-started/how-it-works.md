@@ -44,7 +44,7 @@ sequenceDiagram
             Traefik->>Traefik: Create session and Cookie
             Traefik-->>User: Redirect to requested page (Include Cookie)
         else Not Authorized
-            Traefik-->>User: Return 401 Unauthorized
+            Traefik-->>User: Return 403 Forbidden
         end
     end
     alt Token present in request

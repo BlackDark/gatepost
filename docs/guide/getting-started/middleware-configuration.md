@@ -6,24 +6,14 @@ sidebar_position: 3
 
 ## Plugin Config Block
 
-:::warning Config key casing — camelCase, on every surface
-Traefik decodes the plugin config with `mapstructure` and **no `TagName`**, so it matches the **Go struct field name case-insensitively and ignores the `json` and `yaml` struct tags entirely**. Traefik YAML must therefore use **camelCase**. Legacy PascalCase (`Secret`, `ClientId`) works for the same reason. A snake_case key is not a synonym — it decodes to the field's zero value, so the option looks configured and silently does nothing.
+:::warning Config keys are camelCase
+Traefik matches the Go struct field name case-insensitively, and `cmd/gatepost-extauthz`'s YAML `CONFIG_FILE` uses the same lowerCamel spelling, so one spelling serves both. A snake_case key (`log_level`, `provider.client_id`, …) decodes to the zero value: the option looks configured and silently does nothing. PascalCase (`Secret`, `ClientId`) also works.
 
-`cmd/gatepost-extauthz`'s `CONFIG_FILE` is a **YAML multi-client** file (the single-client JSON form was removed), decoded with `gopkg.in/yaml.v3` against the `yaml` struct tags in `src/config/config.go`. Those tags are set to the **same lowerCamel Go field name** Traefik matches, so **one spelling serves both surfaces** — you can copy a key straight out of this reference into `CONFIG_FILE`. `src/config_dockeys_test.go` enforces that invariant over every field of every config struct, so the two surfaces cannot drift apart again.
+Invalid `provider.tokenValidation` or `sessionStorageType` values and negative `maxAuthAgeSeconds`, `maxSessionLifetimeSeconds` or `sessionIdleTimeoutSeconds` fail at startup; a misspelled key never does.
 
-There is deliberately **no second column any more**: the snake_case `json` tags (`log_level`, `callback_uri`, `provider.client_id`, …) are not valid keys on either surface. Do not use them.
+Write boolean provider options as strings (`usePkce: "true"`) or booleans; they accept `true`/`false`/`1`/`0` and `${VAR}`.
 
-Every `bool` provider option is declared in Go as a `string` field plus a separate `bool` field with a `Bool` suffix (`src/config/config.go`). The string field exists to serve Traefik's weakly-typed `mapstructure` decoder and `${VAR}` expansion; `src.New` expands it into the `bool` field with `ExpandEnvironmentVariableBoolean`, which accepts `true`/`false`/`1`/`0`. That covers `revokeTokensOnLogout`, `usePkce`, `insecureSkipVerify`, `validateAudience`, `validateIssuer`, `validateNonce` and `useClaimsFromUserInfo`.
-
-Write the plain camelCase name with a **string** value on the Traefik path (`revokeTokensOnLogout: "true"`), as every example in this reference does. In `CONFIG_FILE` you may additionally use a native YAML boolean. The `Bool`-suffixed keys are deliberately **not** listed as options here — they exist for the `CONFIG_FILE` YAML surface, not for Traefik; see [`docs/gatepost-extauthz.md`](https://github.com/BlackDark/gatepost/blob/main/docs/gatepost-extauthz.md#multi-client-config).
-
-Three guardrails **do** fail loudly with the correct camelCase spelling, and are your safety net that a misspelled key was caught rather than silently dropped: `provider.tokenValidation` and `sessionStorageType` are rejected at startup when invalid, and `provider.maxAuthAgeSeconds` / `maxSessionLifetimeSeconds` / `sessionIdleTimeoutSeconds` are rejected when negative. A wrong **spelling**, by contrast, is never rejected — see the note below on snake_case.
-
-- **`trustedProxies` is a different mechanism on `gatepost-extauthz`, not a spelling.** `cmd/gatepost-extauthz` gates the `X-Forwarded-*` rewrite on the `TRUSTED_PROXIES` environment variable (`parseTrustedProxies(os.Getenv(...))`, checked against the TCP peer in `forwardedRequest`). The `trustedProxies` key in `CONFIG_FILE` decodes into `config.TrustedProxies` and is **never read on that path**. Put the allowlist in the environment, not the file. See [`docs/gatepost-extauthz.md`](https://github.com/BlackDark/gatepost/blob/main/docs/gatepost-extauthz.md#trusted_proxies-http-mode-only).
-
-A YAML `null` on a sub-struct (`sessionCookie:`, `authorization:`, `errorPages:`, `errorPages.unauthenticated:`/`errorPages.unauthorized:`, `authorizationHeader:`, `authorizationCookie:`, `provider:`) is **rejected** with an error naming the field rather than defaulted, so a hot reload fails closed and keeps the previous config. Omit the key to get its defaults.
-
-Everything in this reference is **camelCase**, because both surfaces now accept only that.
+For differences in `gatepost-extauthz` (notably `trustedProxies`, which is the `TRUSTED_PROXIES` environment variable there) see [`docs/gatepost-extauthz.md`](../../gatepost-extauthz.md).
 :::
 
 :::warning Upgrading from a single `unauthorizedBehavior`
@@ -52,11 +42,6 @@ If Traefik is behind an ingress, load balancer or CDN, you **must** add that hop
 - `provider.tokenValidation` and `sessionStorageType` are rejected at startup when invalid instead of failing at request time.
 :::
 
-:::caution
-It is highly recommended to change the default encryption-secret by providing your own 32-character secret using the `secret`-option.
-You can generate a random one here: https://it-tools.tech/token-generator?length=32
-:::
-
 :::tip
 Every property marked with a * also supports environment variables when enclosed with `${}`. Eg.:  
 ```yml
@@ -83,7 +68,7 @@ provider:
 | Name | Required | Type | Default | Description |
 |---|---|---|---|---|
 | `logLevel`* | no | `string` | `WARN` | Defines the logging level of the plugin. Can be one of `DEBUG`, `INFO`, `WARN`, `ERROR`. |
-| `secret`* | no | `string` | `MLFs4TT99kOOq8h3UAVRtYoCTDYXiRcZ`| A secret used for encryption. Must be a 32 character string. It is strongly suggested to change this. |
+| `secret`* | yes | `string` | *none* | A secret used for encryption, exactly 32 characters. The plugin refuses to start without your own value ([generator](https://it-tools.tech/token-generator?length=32)). |
 | `provider` | yes | [`provider`](#provider) | *none* | Identity Provider Configuration. See *Provider* block. |
 | `scopes` | no | `string[]` | `["openid", "profile", "email"]` | A list of scopes to request from the IDP. |
 | `callbackUri`* | no | `string` | `/oidc/callback` | Defines the callback url used by the IDP. This needs to be registered in your IDP. This may be either a relative URL or an absolute URL -- see also [Callback URLs](./callback-uri.md) |
@@ -142,7 +127,7 @@ Both bounds only apply to sessions in the session cookie. A request authenticate
 
 ```yml
 gatepost:
-  secret: "MLFs4TT99kOOq8h3UAVRtYoCTDYXiRcZ"
+  secret: "<your-random-32-character-secret>"
   # highlight-start
   maxSessionLifetimeSeconds: 3600   # re-authenticate at least once an hour
   sessionIdleTimeoutSeconds: 900    # and drop sessions idle for 15 minutes
@@ -246,12 +231,14 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "https://idp.example.com"
             clientId: "<DefaultClientId>"
     oidc-auth-sensitive: # highlight-start
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           cookieNamePrefix: "GatepostSensitive"
           provider:
             url: "https://idp.example.com"
@@ -304,7 +291,7 @@ With wildcards enabled:
 | `clientSecret`* | no | `string` | *none* | The client secret of the application. May not be needed for some providers when using PKCE. |
 | `clientJwtPrivateKeyId`* | no | `string` | *none* | Specifies the key id (`keyId` field in the downloaded file) of a [JWT Profile](https://zitadel.com/docs/guides/integrate/token-introspection/private-key-jwt). Only works with ZITADEL. Note: This is a little bit experimental and not well tested yet. |
 | `clientJwtPrivateKey`* | no | `string` | *none* | Specifies the private key (`key` field in the downloaded file) of a [JWT Profile](https://zitadel.com/docs/guides/integrate/token-introspection/private-key-jwt). Only works with ZITADEL. Note: This is a little bit experimental and not well tested yet. |
-| `usePkce`* | no | `bool` | `true`| Enable PKCE. In this case, a client secret may not be needed for some providers. The following algorithms are supported: *RS*, *EC*, *ES*. |
+| `usePkce`* | no | `bool` | `true`| Enable PKCE. In this case, a client secret may not be needed for some providers. |
 | `validateIssuer`* | no | `bool` | `true` | Specifies whether the `iss` claim in the JWT-token should be validated. |
 | `validIssuer`* | no | `string` | *discovery document* | The issuer which must be present in the JWT-token. By default this will be read from the OIDC discovery document. |
 | `validateAudience`* | no | `bool` | `true` | Specifies whether the `aud` claim in the JWT-token should be validated. |
@@ -347,12 +334,7 @@ RFC 7662 introspection responses carry **no `auth_time` claim** — the response
 :::
 
 :::warning
-When using `useClaimsFromUserInfo`, an additional request to the provider's `userinfo_endpoint` is made to validate the token and to retrieve additional claims.
-When `checkOnEveryRequest` is enabled, this will greatly increase the hit rate on the IDP and may introduce latency.
-:::
-
-:::info
-`max_age` is only sent on the **challenge** authorization request. A plain login triggered by `unauthenticatedBehavior: Challenge` or `Auto` is unaffected, and so is every renewal of an existing session. If your IDP returns an ID token without an `auth_time` claim, the step-up login is **rejected** (fail-closed) rather than accepted.
+With `useClaimsFromUserInfo` and `checkOnEveryRequest` both enabled, the hit rate on the IDP rises greatly and may add latency.
 :::
 
 :::info
@@ -489,5 +471,5 @@ headers:
 
 | Name | Required | Type | Default | Description |
 |---|---|---|---|---|
-| `filePath`* | no | `string` | *none* | Specifies the path to a local html file which should be served. If this is not set, the default page is shown. This html file needs to be self-contained which means all CSS and JS must be inlined. |
+| `filePath`* | no | `string` | *none* | Specifies the path to a local html file which should be served. If this is not set, the default page is shown. This html file needs to be self-contained: inline CSS and JS or load it from a CDN. |
 | `redirectTo`* | no | `string` | *none* | If this is set to a URL, the user is redirected to this page in case of an error, instead of showing an error page. |

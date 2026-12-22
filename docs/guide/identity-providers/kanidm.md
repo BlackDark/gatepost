@@ -83,6 +83,7 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "https://idm.example.com/oauth2/openid/<client_id>"
             clientId: "<client_id>"
@@ -99,10 +100,12 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "https://idm.example.com/oauth2/openid/<client_id>"
             clientId: "<client_id>"
             clientSecret: "<client_secret>"
+            usePkce: false
           scopes: ["openid", "profile"]
 ```
 
@@ -115,6 +118,7 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           logLevel: DEBUG
           callbackUri: "https://login.example.com/oidc/callback"
           sessionCookie:
@@ -137,7 +141,7 @@ http:
 
   routers:
     auth:
-      rule: "Host(`login.example.com)"
+      rule: "Host(`login.example.com`)"
       service: noop@internal
       middlewares: ["oidc-auth@file"]
 ```

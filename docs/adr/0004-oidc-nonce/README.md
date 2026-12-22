@@ -2,7 +2,6 @@
 
 **Status:** Accepted  
 **Date:** 2026-07-19  
-**Related:** `docs/tasks.md` Task 3
 
 ## Context
 

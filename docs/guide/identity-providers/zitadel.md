@@ -49,6 +49,7 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "https://your-instance.zitadel.cloud"
             clientId: "<YourClientId>"
@@ -65,10 +66,12 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "https://your-instance.zitadel.cloud"
             clientId: "<YourClientId>"
             clientSecret: "<YourClientSecret>"
+            usePkce: false
           scopes: ["openid", "profile", "email"]
 ```
 
@@ -125,6 +128,7 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "https://your-instance.zitadel.cloud"
             clientId: "<YourClientId>"
