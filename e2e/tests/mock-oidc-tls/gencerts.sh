@@ -1,23 +1,7 @@
 #!/bin/bash
 
-# Generates the throwaway TLS material the mock-oidc-tls suite needs.
-#
-# This replaces the two-level 4096-bit RSA chain the deleted keycloak suite built
-# (see e2e/README.md). Everything here is 2048-bit and single-level, so the whole
-# script runs in well under a second instead of tens of seconds.
-#
-# Two properties matter for the tests and are the reason this is not just
-# `openssl req -x509` twice:
-#
-#   1. The leaf MUST be signed by a CA we also write out, because the suite feeds
-#      exactly that CA (ca.pem) to the plugin as provider.cABundleFile. The
-#      plugin appends the bundle to the system pool, so the leaf only verifies
-#      if our CA is the one that signed it.
-#   2. The mock IdP's own certificate MUST come from a PKCS12 keystore we
-#      generate. mock-oauth2-server's built-in "ssl": {} defaults to a
-#      self-signed certificate generated at boot, whose CA differs on every run
-#      and could therefore never be handed to cABundle. Only a keystore we made
-#      keeps the CA stable across runs.
+# Throwaway TLS material for the mock-oidc-tls suite: a CA (fed to the plugin as
+# cABundle), a leaf signed by it, and an unrelated CA for the negative test.
 
 set -euo pipefail
 
@@ -70,27 +54,16 @@ openssl x509 -req -in "${LEAF_CSR}" -CA "${CA_CERT}" -CAkey "${CA_KEY}" -CAcreat
 
 echo "Leaf certificate:      ${LEAF_CERT}"
 
-# --- PKCS12 keystore handed to the mock IdP ------------------------------
-# Empty password on both the store and the key: config.json sets
-# keystorePassword "" and keyPassword "", which are the mock's defaults, so the
-# keystore has to match or the container never boots.
-# -certfile puts the CA in the chain so the store is self-describing.
+# Keystore and key passwords are empty to match config.json.
 openssl pkcs12 -export -out "${CERT_DIR}/mock_oidc.p12" \
     -inkey "${LEAF_KEY}" -in "${LEAF_CERT}" -certfile "${CA_CERT}" \
     -passout pass:
-# nginx's ssl_certificate wants the leaf AND the issuing CA, so the client can
-# build a path without needing the CA from anywhere else. The plugin is given the
-# CA separately via cABundle, but sending the chain keeps the file usable by any
-# other TLS client in the suite (and keeps openssl s_client happy).
+# nginx needs the leaf plus the issuing CA.
 cat "${LEAF_CERT}" "${CERT_DIR}/ca.pem" > "${CERT_DIR}/fullchain.pem"
 
 echo "PKCS12 keystore:       ${CERT_DIR}/mock_oidc.p12"
 
-# --- Unrelated CA for the negative test ----------------------------------
-# T4 hands THIS CA to the plugin. It is a perfectly valid CA that did not sign
-# the leaf, which is the point: the bundle loads and is applied, but the TLS
-# handshake still fails. other_ca.pem must NOT be the only thing in
-# certificates/ that could verify the leaf - it must never be able to.
+# T4 hands this CA to the plugin: valid, but it did not sign the leaf.
 OTHER_CA_KEY="${CERT_DIR}/other_ca.key"
 OTHER_CA_CERT="${CERT_DIR}/other_ca.pem"
 

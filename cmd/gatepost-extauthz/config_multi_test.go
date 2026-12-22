@@ -22,7 +22,7 @@ func TestNormalizeHost(t *testing.T) {
 		{"grafana.example.com:443", "grafana.example.com"},
 		{"GRAFANA.example.com:8443", "grafana.example.com"},
 		{"  grafana.example.com  ", "grafana.example.com"},
-		// Finding 6: a trailing FQDN dot is the same host (RFC 1035 5.1).
+		// A trailing FQDN dot is the same host (RFC 1035 5.1).
 		{"grafana.example.com.", "grafana.example.com"},
 		{"GRAFANA.EXAMPLE.COM.:443", "grafana.example.com"},
 		{"XN--80AK6AA92E.COM.", "xn--80ak6aa92e.com"},
@@ -191,8 +191,7 @@ func writeYAML(t *testing.T, contents string) string {
 	return path
 }
 
-// Finding 4: a bare "*" and a dotless wildcard suffix both pass validation and then match
-// nothing (or match a whole TLD), so the client 403s itself. They must be rejected by name.
+// A bare "*" matches nothing and a dotless suffix a whole TLD: reject by name.
 func TestParseMultiConfig_RejectsUnmatchableWildcardHosts(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -227,7 +226,6 @@ clients:
 	}
 }
 
-// A well-formed wildcard must still be accepted, or the fix above is just a blanket refusal.
 func TestParseMultiConfig_AcceptsWellFormedWildcard(t *testing.T) {
 	yaml := `
 clients:
@@ -257,9 +255,7 @@ clients:
 	}
 }
 
-// Finding 5: the secret-uniqueness invariant must not exempt "" or config.DefaultSecret.
-// src.New rejects both, so this changes only which error the operator sees — but the
-// invariant is documented as mandatory and must not have holes.
+// Secret uniqueness must not exempt "" or config.DefaultSecret.
 func TestParseMultiConfig_RejectsDuplicateEmptyAndDefaultSecret(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -295,19 +291,10 @@ clients:
 	}
 }
 
-// Finding 1: a YAML `null` on a pointer sub-struct that src.New dereferences used to reach
-// src.New as a nil dereference and kill the whole process on reload (every tenant down).
-//
-// The regression slipped through because every existing buildHostMap test handed the parser a
-// ready-made config object instead of a real YAML document. So this test writes a REAL YAML
-// FILE for each null-able pointer field, parses it, and asserts the parse fails with an
-// error naming the field. A panic here fails the test just as an error would - the point is
-// that the document never reaches src.New at all.
+// A YAML null on a sub-struct that src.New dereferences used to panic the process
+// on reload. Uses real YAML files so the document never reaches src.New.
 func TestParseMultiConfig_RejectsNullPointerSubStructs(t *testing.T) {
-	// Every pointer field of config.Config that a YAML document can set to null and that
-	// src.New (or the request path it installs) dereferences unconditionally. Provider is
-	// included: src.New nil-checks it, but naming the offending key beats surfacing a
-	// generic error from deep in the plugin.
+	// Every pointer field of config.Config that YAML can null.
 	nulls := []struct {
 		name    string
 		snippet string
@@ -351,9 +338,7 @@ clients:
 				t.Fatalf("a config was returned alongside the error")
 			}
 
-			// Belt and braces: the full reload path must not panic and must keep serving
-			// the previously loaded map. This is the shape the crashing bug took in
-			// production (doReload -> buildHostMap -> src.New).
+			// The full reload path must also keep serving the previous map.
 			oldPath := writeYAML(t, `
 clients:
   - id: a

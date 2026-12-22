@@ -13,83 +13,18 @@ import (
 	"github.com/BlackDark/gatepost/src/config"
 )
 
-// WHY THIS FILE EXISTS
+// Traefik decodes plugin config with mapstructure without a TagName, so it matches
+// the Go field name case-insensitively and ignores json/yaml tags (Traefik v3.5,
+// pkg/plugins/middlewareyaegi.go). A documented snake_case key silently decodes to
+// the zero value and drops the option. cmd/gatepost-extauthz reads the yaml tags,
+// which must be the lowerCamel field name so one spelling serves both.
 //
-// Traefik decodes plugin configuration with mapstructure, NOT encoding/json, and it does
-// NOT set DecoderConfig.TagName. See Traefik v3.5, pkg/plugins/middlewareyaegi.go:93-102:
+// The guard checks the struct tags and scans docs/guide/**/*.md and README.md.
+// The scan favours precision: only keys in yml/yaml/json/toml fences and table
+// cells holding a single backticked token. Prose is skipped because OAuth parameter
+// names (client_id, max_age) collide with json tags of unrelated fields.
 //
-//	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-//		DecodeHook:       mapstructure.StringToSliceHookFunc(","),
-//		WeaklyTypedInput: true,
-//		Result:           vConfig,
-//	})
-//
-// With no TagName, mapstructure falls back to the GO FIELD NAME and matches it
-// case-insensitively; the `json:"..."` struct tags in src/config/config.go are ignored
-// entirely on the Traefik path. So a plugin option documented as `max_session_lifetime_seconds`
-// decodes to the zero value and every Traefik deployment silently loses that security control.
-//
-// The `json:"..."` tags are NOT what cmd/gatepost-extauthz reads any more. That service loads a
-// YAML multi-client config with gopkg.in/yaml.v3 against the `yaml:"..."` tags; the
-// snake_case encoding/json single-client surface was removed. The `yaml:"..."` tags are
-// required to be the lowerCamel form of the Go field name, which is EXACTLY what Traefik
-// matches - see YamlTagsAreTheLowerCamelGoFieldName below - so one spelling serves both
-// surfaces and the guard's scope is Traefik only. The historical reason the two spellings
-// diverged is gone; keep an eye on that when editing.
-//
-// WHAT THIS FILE ACTUALLY GUARDS (and what it used to miss)
-//
-// An earlier version of this file only compared Go struct fields against a hardcoded table.
-// That catches a Go FIELD RENAME, but it never read a single byte of documentation: re-typing a
-// key in docs/guide/**  (or in README.md) as snake_case left CI green, which is the exact
-// regression the file claims to prevent - the spelling is the thing that reaches the operator,
-// not the struct tag. So the guard now has two halves:
-//
-//  1. the structural half (unchanged): every documented Traefik key must resolve to a real Go
-//     field by field name, the json tag must not be equal-folding to it, and the json tag must
-//     stay snake_case for CONFIG_FILE;
-//  2. the documentation half (new): the Traefik-facing docs - docs/guide/**/*.md and
-//     README.md - are actually READ and scanned for snake_case json tags sitting in a
-//     plausible config-key position, and every camelCase key in the table below must really
-//     appear there.
-//
-// SCAN HEURISTIC (precision over recall, deliberately)
-//
-// Failing a build on legitimate documentation is far worse than missing one bad key, so the
-// scanner only looks at positions where a config key genuinely appears:
-//
-//   (a) YAML keys inside fenced code blocks tagged yml / yaml / json / toml. A line whose first
-//       token (optionally a quoted string, optionally after a "- " list marker) matches a
-//       snake_case json tag exactly, or matches the last segment of a dotted path.
-//   (b) Markdown table cells in docs/guide/** + README.md whose whole content is a single
-//       backticked token (optionally followed by "*"), i.e. the "Name"/"Option"/"YAML key"
-//       column of an option reference table. Every column is scanned - there is no longer a
-//       second-surface column that snake_case would be legitimate in.
-//
-// Positions that are NOT scanned, and why:
-//
-//   - Bare prose / inline code spans. Traefik's own docs must name OAuth/OIDC protocol
-//     parameters - `client_id`, `redirect_uri`, `max_age`, `acr_values`, `id_token_hint`,
-//     `auth_time` - and several of those strings are coincidentally identical to a json tag of
-//     an unrelated field (`client_id` is ProviderConfig's tag, `max_age` is
-//     SessionCookieConfig's). Matching them would make this test cry wolf.
-//   - Table cells that hold prose rather than a bare key.
-//
-// There is deliberately NO "other surface" column exemption any more. It used to skip any
-// column whose header mentioned CONFIG_FILE / snake_case / encoding/json, which was correct
-// while gatepost-extauthz really was a snake_case JSON surface - and became exactly the hole
-// that let middleware-configuration.md keep documenting the deleted surface while CI stayed
-// green. Both surfaces are now camelCase YAML, so a snake_case key in a Traefik-facing doc is
-// ALWAYS wrong and every column is scanned.
-//
-// The repo root is located from this source file's own path (runtime.Caller), NOT from the
-// working directory, so the test behaves identically whether `go test` is invoked as ./src,
-// ./..., or from an absolute path. If the docs cannot be found the test FAILS LOUDLY - it must
-// never pass vacuously because the documentation moved.
-//
-// This test is dependency-free (stdlib reflect + os only): mapstructure is deliberately not
-// vendored, because Traefik runs this plugin under Yaegi and the vendor tree is kept minimal.
-// It is deterministic and offline: it only reads files from the working tree.
+// mapstructure is deliberately not vendored (Yaegi keeps the vendor tree minimal).
 
 type dockey struct {
 	// documentedKey is the key that appears in the Traefik documentation / dynamic config.
@@ -459,9 +394,6 @@ func scanDocsForSnakeCaseKeys(files []docFile, tags map[string]string) []docOffe
 		lines := strings.Split(string(f.data), "\n")
 		fenceLang := ""
 		var fenceStart int
-		// Per-column "this column documents the other surface" flags, tracked across the whole
-		// table from its HEADER row down - the header of the casing table is what marks the
-		// CONFIG_FILE column, and the offending cells sit in the data rows below it.
 		inTable := false
 		for i := 0; i < len(lines); i++ {
 			line := strings.TrimRight(lines[i], "\r")
@@ -554,10 +486,7 @@ func yamlKey(line string) (string, bool) {
 	return "", false
 }
 
-// scanTableCells reports snake_case json tags used as a bare table-cell key, in ANY column.
-// An earlier version skipped columns whose header mentioned CONFIG_FILE / snake_case /
-// encoding/json; both surfaces are camelCase YAML now, so a snake_case key in a
-// Traefik-facing table is always wrong and that exemption only hid the stale documentation.
+// scanTableCells reports snake_case json tags used as a bare table-cell key.
 func scanTableCells(file string, lineNo int, line string, cells []string, tags map[string]string) []docOffense {
 	var out []docOffense
 	for _, cell := range cells {
@@ -788,11 +717,7 @@ func TestTraefikConfigKeys(t *testing.T) {
 	})
 
 	t.Run("DocsDoNotUseSnakeCaseJsonTagsAsTraefikKeys", func(t *testing.T) {
-		// THE NEW GUARD. The structural checks above cannot see a documentation regression:
-		// re-typing `maxSessionLifetimeSeconds` as `max_session_lifetime_seconds` in
-		// docs/guide/** leaves every Go field intact and CI green, while every Traefik
-		// deployment silently loses the bound. So read the docs and look for the snake_case
-		// json tags in positions where a Traefik config key actually appears.
+		// Struct checks cannot see a documentation regression, so scan the docs.
 		offenses := scanDocsForSnakeCaseKeys(docs, tags)
 		for _, o := range offenses {
 			t.Errorf("%s:%d: documentation uses the snake_case json tag %q as a Traefik config key:\n  %s\n"+
@@ -889,9 +814,6 @@ func TestTraefikConfigKeys(t *testing.T) {
 		// switched off and stops guarding. The rules are (1) prose is never a key position,
 		// (2) a key only counts inside a config fence, (3) every table column counts.
 		//
-		// This used to be DocScannerIgnoresTheConfigFileSurface and asserted that a
-		// snake_case CONFIG_FILE column was skipped. That surface was deleted, the skip
-		// that hid it was removed, and this fixture now asserts the CURRENT behaviour.
 		legit := []docFile{{
 			rel: "fixture/legit.md",
 			data: []byte("" +
@@ -920,10 +842,7 @@ func TestTraefikConfigKeys(t *testing.T) {
 	})
 
 	t.Run("DocScannerScansEveryTableColumn", func(t *testing.T) {
-		// The regression that motivated removing the other-surface skip: a snake_case key
-		// hiding in a column headed "CONFIG_FILE" used to be skipped, which is how
-		// middleware-configuration.md kept documenting the deleted JSON surface with CI
-		// green. Plant it in an arbitrary column and prove it is now caught.
+		// A snake_case key in a column headed CONFIG_FILE must be caught too.
 		fixtures := []docFile{{
 			rel: "fixture/every-column.md",
 			data: []byte("| Option | Traefik YAML | `cmd/gatepost-extauthz` `CONFIG_FILE` |\n" +

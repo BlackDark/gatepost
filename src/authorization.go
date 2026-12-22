@@ -38,10 +38,6 @@ func isAuthorized(logger *logging.Logger, authorization *config.AuthorizationCon
 				continue assertions
 			}
 
-			// check all matched nodes whether for one of the nodes all assertions hold
-			// should the assertions hold for no node we return `false` to indicate
-			// an unauthorized state
-
 			allMatches := make([]bool, len(assertion.AllOf))
 			anyMatch := false
 
@@ -54,14 +50,12 @@ func isAuthorized(logger *logging.Logger, authorization *config.AuthorizationCon
 				}
 
 				switch val := unpacked.(type) {
-				// the value is any array
 				case []interface{}:
 					mapped := make([]string, len(val))
 					for i, rawVal := range val {
 						mapped[i] = fmt.Sprintf("%v", rawVal)
 					}
 
-					// first check whether allOf assertion is fulfilled -> return false if not
 					if len(assertion.AllOf) > 0 {
 						for _, assert := range assertion.AllOf {
 							if !slices.Contains(mapped, assert) {
@@ -69,7 +63,6 @@ func isAuthorized(logger *logging.Logger, authorization *config.AuthorizationCon
 							}
 						}
 					}
-					// should allOf assertion be fulfilled check whether anyOf assertion is fulfilled -> return true when fulfilled
 					if len(assertion.AnyOf) > 0 {
 						for _, assert := range assertion.AnyOf {
 							if slices.Contains(mapped, assert) {
@@ -81,7 +74,6 @@ func isAuthorized(logger *logging.Logger, authorization *config.AuthorizationCon
 					}
 					logger.Log(logging.LevelDebug, "Authorized claim %s: Found all values of [%s]", assertion.Name, strings.Join(assertion.AllOf, ", "))
 					continue assertions
-				// the value is any other json type
 				default:
 					strVal := fmt.Sprintf("%v", val)
 					if len(assertion.AnyOf) > 0 {

@@ -13,7 +13,7 @@ import (
 	"github.com/BlackDark/gatepost/src/config"
 )
 
-// multiConfig is the gatepost-extauthz YAML root. Breaking change vs single-client JSON.
+// multiConfig is the gatepost-extauthz YAML root.
 type multiConfig struct {
 	Clients []clientEntry
 }
@@ -97,18 +97,10 @@ func parseMultiConfig(data []byte) (*multiConfig, error) {
 // rejectNilSubStructs refuses a configuration in which a pointer sub-struct that src.New
 // (or the request path it installs) dereferences unconditionally was set to YAML null.
 //
-// Why REJECT instead of substituting a default: the sub-structs below are exactly the ones
-// src.CreateConfig() pre-fills, so a null means the operator explicitly wrote `key: null` and
-// is asserting "no value here". Silently re-defaulting would contradict that assertion and
-// apply a security-relevant default the operator asked to remove - `sessionCookie: null`
-// would quietly become Secure/HttpOnly/SameSite=lax again, and `authorization: null` would
-// quietly become "no claim assertions", which is a permissive default for an access-control
-// setting. Rejecting keeps the promise the docs make ("bad reload keeps the previous map"):
-// parseMultiConfig returns an error, the reload is skipped, and the previous map keeps
-// serving every tenant. Fail-closed and honest beats silently doing something else.
-//
-// Provider is handled here too even though src.New also nil-checks it, so that the error
-// names the offending key and client instead of surfacing as a generic src.New error.
+// Rejected rather than re-defaulted: an explicit `key: null` must not silently
+// turn into a permissive default (authorization: null would mean no claim
+// assertions). A rejected reload keeps the previous map.
+// Provider is checked too so the error names the key and client.
 func rejectNilSubStructs(cfg *config.Config) error {
 	if cfg.Provider == nil {
 		return errors.New("provider must not be null")
@@ -155,13 +147,8 @@ func validateMultiConfig(cfg *multiConfig) error {
 		}
 		prefixes[prefix] = c.ID
 
-		// Unconditional on purpose, including "" and config.DefaultSecret. src.New rejects
-		// both values, so today this check only changes WHICH error an operator sees - but the
-		// uniqueness of the cookie sealing key is a stated invariant of the multi-client
-		// surface, and a conditional check is an invariant that silently stops holding the
-		// moment empty or default becomes legal. cookieNamePrefix has no such exemption
-		// either; both checks must be equally strict or the weaker one is a trap for the next
-		// person editing this file.
+		// Unconditional, including "" and config.DefaultSecret: a unique sealing key per
+		// client is an invariant of this surface.
 		if prev, ok := secrets[c.Config.Secret]; ok {
 			return fmt.Errorf("duplicate secret for clients %q and %q", prev, c.ID)
 		}

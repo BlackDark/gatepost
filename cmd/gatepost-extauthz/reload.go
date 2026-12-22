@@ -18,11 +18,8 @@ func buildHostMap(ctx context.Context, cfg *multiConfig, next http.Handler, fact
 		if err != nil {
 			return nil, fmt.Errorf("client %q: %w", c.ID, err)
 		}
-		// src.New expands ${file:...} in place — enforce distinct cookie secrets after expand.
-		// Unconditional, including an empty expanded secret: a ${file:...} ref that expands
-		// to "" (or to a file that does not exist, since expansion is best-effort) must not
-		// slip past the uniqueness invariant, and the strictness must match the pre-expansion
-		// check in validateMultiConfig so both surfaces enforce the same rule.
+		// src.New expands ${file:...} in place, so check secret uniqueness again after
+		// expansion. Unconditional: an empty result must not slip through.
 		if prev, ok := secrets[c.Config.Secret]; ok {
 			return nil, fmt.Errorf("duplicate secret after expand for clients %q and %q", prev, c.ID)
 		}

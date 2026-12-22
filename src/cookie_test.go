@@ -502,14 +502,7 @@ func TestReadChunkedCookieRejectsHostileCount(t *testing.T) {
 	}
 }
 
-// TestSetChunkedCookiesClampsEmittedChunksToReadableBound keeps the bound on the
-// number of emitted headers, but no longer treats the clamped value as usable:
-// what is asserted is that whatever setChunkedCookies emits is READABLE BACK by
-// readChunkedCookie for any value the caller is allowed to store (i.e. anything
-// within MaxTicketSize). The clamping path is a last-resort guard, not a
-// truncation strategy: session.ErrSessionTooLarge rejects an oversized ticket
-// upstream, so this test's job is only to prove the clamp can never itself
-// produce a cookie whose own .Chunks header disagrees with the chunks emitted.
+// Whatever setChunkedCookies emits for a storable value must be readable back.
 func TestSetChunkedCookiesClampsEmittedChunksToReadableBound(t *testing.T) {
 	cfg := testCookieConfig()
 	name := getSessionCookieName(cfg)
@@ -560,11 +553,8 @@ func TestSetChunkedCookiesClampsEmittedChunksToReadableBound(t *testing.T) {
 	})
 }
 
-// TestStoreAndEmitSessionTicket_EndToEnd is the assertion that would have caught
-// the original truncation bug in the exact place it bit: an oversized session
-// ticket must be rejected by storage, so no cookie is ever emitted. Before the
-// fix the ticket was clamped into 32 chunks, emitted, and then failed to decrypt
-// on the very next request - a permanent, silent re-login loop.
+// An oversized ticket must be rejected by storage; clamping it produced a cookie
+// that could never be decrypted (permanent re-login loop).
 func TestStoreAndEmitSessionTicket_EndToEnd(t *testing.T) {
 	cfg := testCookieConfig()
 	cfg.Secret = "0123456789abcdef0123456789abcdef"

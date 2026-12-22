@@ -126,7 +126,6 @@ func GetOidcDiscoveryContext(ctx context.Context, logger *logging.Logger, httpCl
 
 	defer resp.Body.Close()
 
-	// Check if the response status code is successful
 	if resp.StatusCode >= 300 {
 		logger.Log(logging.LevelError, "http-get OIDC discovery endpoints - http status code: %s", resp.Status)
 		return nil, errors.New("HTTP error - Status code: " + resp.Status)
@@ -369,9 +368,8 @@ func oidcNonceMatches(claimNonce, expected string) bool {
 }
 
 // isTokenExpiredError checks whether the error indicates the JWT token is expired.
-// We use a string-based check because Traefik compiles plugins via Yaegi (Go interpreter),
-// which may not fully support Go 1.20's multi-error unwrapping needed for errors.Is
-// to traverse the joinedError wrapper used by golang-jwt/v5.
+// String check: Traefik runs plugins via Yaegi, where errors.Is may not traverse
+// the joinedError wrapper of golang-jwt/v5.
 func isTokenExpiredError(err error) bool {
 	if err == nil {
 		return false
@@ -659,11 +657,8 @@ func (toa *Gatepost) getUserInfoContext(ctx context.Context, accessToken string,
 // authParamsForChallenge returns extra authorization-request parameters to add when
 // the login was triggered by an authorization re-check (Challenge behaviour).
 //
-// Step-up is the point of the Challenge behaviour: sending max_age forces the IDP to
-// re-authenticate instead of silently reusing an existing IDP session, so a route
-// advertised as requiring fresh authentication cannot be satisfied by an
-// authentication from hours ago. Returns nil when there is nothing to add, so the
-// caller can range over the result unconditionally.
+// Sending max_age forces the IdP to re-authenticate instead of reusing its own
+// session, which is what makes Challenge a real step-up. Nil when nothing to add.
 func (toa *Gatepost) authParamsForChallenge(isChallenge bool) map[string]string {
 	if !isChallenge || toa.Config == nil || toa.Config.Provider == nil {
 		return nil
@@ -731,13 +726,11 @@ func authTimeFromClaims(claims map[string]any) (time.Time, bool) {
 
 // mergeClaims merges userinfo claims into token claims, preserving security-critical claims
 func mergeClaims(tokenClaims, userInfoClaims map[string]interface{}) map[string]interface{} {
-	// Create a copy of the token claims to avoid modifying the original
 	mergedClaims := make(map[string]interface{})
 	for key, value := range tokenClaims {
 		mergedClaims[key] = value
 	}
 
-	// Define claims that should NOT be overwritten from userinfo
 	protectedClaims := map[string]bool{
 		"iss": true, // issuer
 		"aud": true, // audience
@@ -748,7 +741,6 @@ func mergeClaims(tokenClaims, userInfoClaims map[string]interface{}) map[string]
 		"azp": true, // authorized party
 	}
 
-	// Merge userinfo claims, skipping protected claims
 	for key, value := range userInfoClaims {
 		if !protectedClaims[key] {
 			mergedClaims[key] = value

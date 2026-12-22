@@ -40,13 +40,8 @@ jobs:
           go mod verify
           git diff --exit-code -- go.mod go.sum vendor/
 
-      # The -C ../.. is what makes the pathspecs root-relative, so they must be
-      # spelled from the repository root. `git -C ../.. diff -- go.mod go.sum`
-      # (the previous form) named the ROOT module's files, which the step above
-      # had already checked, and therefore exited 0 even when this module's
-      # go.mod drifted - proven by mutation. Note git does NOT error on a
-      # pathspec that matches nothing, so a wrong path here fails open; the
-      # names below are the ones the module actually has.
+      # -C ../.. makes pathspecs root-relative. git does not error on a pathspec that
+      # matches nothing, so a wrong path here passes silently.
       - name: Verify module integrity (gatepost-extauthz)
         working-directory: ./cmd/gatepost-extauthz
         run: |
@@ -57,8 +52,6 @@ jobs:
       # it drifts whenever the root bumps a shared dependency.
       - run: mise run tidy
 
-      # ./... and -race are load-bearing; see mise.toml. The same local and CI
-      # command builds and tests the root module and gatepost-extauthz.
       - run: mise run test
 
   docker:
@@ -77,12 +70,8 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # The Dockerfile hand-rolls cross-compilation (TARGETARCH path mapping),
-      # so a plain `go build` in the Go job cannot tell us that the image still
-      # builds for both published platforms. Build both here, without pushing.
-      # `type=cacheonly` is required: the default output for a multi-platform
-      # build is the docker exporter, which cannot write a manifest list and
-      # fails the step. We want the build verified and nothing exported.
+      # The Dockerfile hand-rolls cross-compilation, so verify both platforms build.
+      # type=cacheonly: the docker exporter cannot write a multi-platform manifest.
       - name: Build image for all published platforms
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -102,10 +91,7 @@ jobs:
           load: true
           tags: gatepost-extauthz:ci
 
-      # There is no --help flag to smoke test against, so the two observable
-      # behaviours of the shipped artifact are: it refuses to come up without a
-      # usable config (fail closed - never serve unauthenticated by accident),
-      # and it comes up and reports its listener when given one.
+      # No --help to test against: check it fails closed without config and starts with one.
       - name: Smoke test - refuses to start without a config
         run: |
           set -euo pipefail
@@ -120,11 +106,6 @@ jobs:
         run: |
           set -euo pipefail
           cfg="$(mktemp --suffix=.yaml)"
-          # This branch switched gatepost-extauthz from a JSON CONFIG_FILE to the
-          # Host-keyed multi-client YAML surface, so the smoke config must be YAML.
-          # Note for whoever merges this: main's copy of this step still writes
-          # JSON and must be reconciled at merge time - a JSON body here is
-          # rejected by this loader and the container exits immediately.
           cat >"$cfg" <<'YAML'
           clients:
             - id: smoke
@@ -147,20 +128,13 @@ jobs:
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
           for _ in $(seq 1 30); do
             logs="$(docker logs "$container" 2>&1 || true)"
-            # The config must exercise the real loader. On this branch that is
-            # yaml.v3 against the yaml tags, so the keys below are the camelCase
-            # Go field names; a wrong key is silently dropped rather than
-            # rejected, so assert on the configured client id appearing in the
-            # startup log rather than only on "it started".
+            # A mis-keyed config is silently dropped, so assert the client id shows up in the log.
             if grep -qiE "config error|init error" <<<"$logs"; then
               echo "::error::gatepost-extauthz reported a config error"
               echo "$logs"
               exit 1
             fi
             if grep -q "listening on" <<<"$logs"; then
-              # Assert the configured client actually loaded. A silently
-              # mis-keyed config still starts and still listens, so "it booted"
-              # alone does not prove the loader was exercised.
               if grep -q "smoke.example.com" <<<"$logs"; then
                 echo "gatepost-extauthz image booted, reported a listener, and loaded the configured client"
                 exit 0
@@ -169,12 +143,7 @@ jobs:
               echo "$logs"
               exit 1
             fi
-            # Fail fast instead of burning the full 30s when the process is
-            # already gone: that is always a real startup failure. --no-trunc is
-            # load-bearing - `docker ps --format '{{.ID}}'` prints 12-char IDs by
-            # default while `docker run -d` reports the full 64-char one, so the
-            # anchored `^...$` match could never fire and the loop always ran
-            # the full 30 seconds before reporting the same failure.
+            # --no-trunc: `docker run -d` prints full IDs, so truncated ones never match.
             if ! docker ps --no-trunc --format '{{.ID}}' | grep -qxF "$container"; then
               echo "::error::gatepost-extauthz exited before reporting a listener"
               wait "$container" 2>/dev/null || true

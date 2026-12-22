@@ -200,17 +200,12 @@ func EncryptWithPurpose(plaintext string, secret string, purpose string) (string
 		return "", err
 	}
 
-	// We need a 12-byte nonce for GCM (modifiable if you use cipher.NewGCMWithNonceSize())
-	// A nonce should always be randomly generated for every encryption.
 	nonce := make([]byte, gcm.NonceSize())
 	_, err = rand.Read(nonce)
 	if err != nil {
 		return "", err
 	}
 
-	// ciphertext here is actually nonce+ciphertext
-	// So that when we decrypt, just knowing the nonce size
-	// is enough to separate it from the ciphertext.
 	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), additionalDataForPurpose(purpose))
 
 	return base64.StdEncoding.EncodeToString(ciphertext), nil
@@ -240,11 +235,7 @@ func DecryptWithPurpose(ciphertext string, secret string, purpose string) (strin
 		return "", err
 	}
 
-	// Since we know the ciphertext is actually nonce+ciphertext
-	// And len(nonce) == NonceSize(). We can separate the two.
-	// The input is fully attacker-controlled (session cookie, ?state= callback
-	// parameter), so the length must be validated before slicing: a short input
-	// used to panic here and take down the whole Traefik process.
+	// Attacker-controlled input: check the length before slicing.
 	nonceSize := gcm.NonceSize()
 	if len(cipherbytes) < nonceSize {
 		return "", fmt.Errorf("invalid ciphertext: got %d bytes, need at least %d bytes for the nonce", len(cipherbytes), nonceSize)
@@ -439,15 +430,13 @@ func hasPathTraversal(rawPath string) bool {
 }
 
 func ParseAcceptType(raw string) AcceptType {
-	// Parse MIME type and parameters
 	mimeType, params, err := mime.ParseMediaType(raw)
 	if err != nil {
 		return AcceptType{}
 	}
 
-	weight := 1.0 // Default weight is 1.0
+	weight := 1.0
 
-	// Take weight from the "q" parameter if it exists
 	if weightString, ok := params["q"]; ok {
 		weight, err = strconv.ParseFloat(weightString, 64)
 		if err != nil || math.IsNaN(weight) || math.IsInf(weight, 0) {
@@ -504,7 +493,6 @@ func ParseAcceptHeader(raw string) []AcceptType {
 		acceptTypes = append(acceptTypes, acceptType)
 	}
 
-	// Sort by weight in descending order
 	sort.Slice(acceptTypes, func(i, j int) bool {
 		return acceptTypes[i].Weight > acceptTypes[j].Weight
 	})
@@ -516,10 +504,8 @@ func IsHtmlRequest(req *http.Request) bool {
 	acceptTypes := ParseAcceptHeader(strings.Join(req.Header.Values("Accept"), ","))
 
 	if len(acceptTypes) == 0 || !(acceptTypes[0].Weight > 0) || math.IsInf(acceptTypes[0].Weight, 0) {
-		// Assume it's not an HTML request if no acceptable media type is present
 		return false
 	}
 
-	// Assume HTML request have text/html or application/xhtml+xml with the highest weight
 	return acceptTypes[0].Type == "text/html" || acceptTypes[0].Type == "application/xhtml+xml"
 }

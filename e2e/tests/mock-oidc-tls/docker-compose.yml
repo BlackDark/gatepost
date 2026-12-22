@@ -67,10 +67,7 @@ services:
       - "/var/run/docker.sock:/var/run/docker.sock"
       - "../../../workspaces/configs/traefik-config.yml:/etc/traefik/traefik.yml:ro"
       - "../../..:/plugins-local/src/github.com/BlackDark/gatepost:ro"
-      # .http-tls.yml, not .http.yml: configureTraefik stamps a per-write
-      # CookieNamePrefix and both suites bind-mount their file to the same
-      # in-container path, so a shared fixed name would let each stack's tests
-      # overwrite the other's config mid-run.
+      # Separate file from mock-oidc so the two suites cannot overwrite each other.
       - "../../.http-tls.yml:/etc/traefik/configs/http.yml:ro"
       - "./certificates:/certificates:ro"
       - "./data:/data:ro"

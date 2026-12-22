@@ -227,9 +227,7 @@ func excerptForError(body []byte) string {
 // it any future/unknown method name that happens to match a prefix would be
 // accepted, including "none".
 //
-// Note: the previous prefix based matching (HasPrefix "RS"/"EC"/"ES") silently
-// rejected PS256/PS384/PS512, which broke RSA-PSS based IdPs. The allowlist
-// fixes that as a side effect.
+// An explicit list, not prefixes, so that PS256/384/512 are included.
 var allowedAlgorithms = map[string]struct{}{
 	"RS256": {}, "RS384": {}, "RS512": {},
 	"PS256": {}, "PS384": {}, "PS512": {},

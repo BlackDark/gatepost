@@ -52,25 +52,13 @@ export async function configureTraefik(
   yaml: string,
   opts?: {
     /**
-     * Filename written under e2e/. Defaults to ".http.yml" so the original
-     * mock-oidc suite is untouched.
-     *
-     * A second suite (mock-oidc-tls) MUST pass its own filename. Every write
-     * stamps a fresh CookieNamePrefix and both suites bind-mount their file to
-     * the same in-container path, so a shared fixed name means one Playwright
-     * project's beforeAll/test overwrites the other project's Traefik config
-     * mid-run — which fails as a mystery "router not found" rather than as the
-     * obvious file collision it is.
+     * Filename under e2e/. A second suite must use its own, or it overwrites the
+     * other's Traefik config.
      */
     file?: string;
     /**
-     * Set false to skip the wait-for-apply loop entirely (default true).
-     *
-     * The loop throws "Traefik config not ready" once the deadline passes,
-     * which is correct for a config Traefik is expected to accept. It is
-     * actively wrong for the negative cases: a config the plugin rejects in
-     * New() is NEVER applied, so the wait can only ever time out and bury the
-     * real signal (the plugin's own error log) under an unrelated failure.
+     * Default true. Use false for configs the plugin rejects in New(), which Traefik
+     * never applies.
      */
     wait?: boolean;
   },
@@ -96,10 +84,7 @@ export async function configureTraefik(
     return;
   }
 
-  // Traefik picks up a rewritten file provider config on its own schedule, and on a
-  // loaded CI runner that can take a while - especially when the plugin under test has to
-  // re-run OIDC discovery. 20s was short enough to flake on a busy runner. The wait is
-  // bounded so a genuine failure still surfaces instead of hanging.
+  // Generous because a loaded CI runner can be slow to re-run OIDC discovery.
   const deadline = Date.now() + CONFIG_WAIT_TIMEOUT_MS;
   let last = '';
   while (Date.now() < deadline) {

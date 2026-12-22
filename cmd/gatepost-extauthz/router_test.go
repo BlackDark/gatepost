@@ -117,9 +117,7 @@ func TestHostRouter_SwapAtomic(t *testing.T) {
 	}
 }
 
-// Finding 6: a fully-qualified Host ("a.example.com.", RFC 1035 5.1) is the same host as the
-// relative spelling, and some clients send the dotted form. normalizeHost strips the dot on
-// BOTH sides, so an exact tenant and a wildcard tenant must both match with and without it.
+// A fully-qualified Host with trailing dot must match exact and wildcard tenants.
 func TestLookupHost_TrailingDot(t *testing.T) {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {})
 	m := map[string]http.Handler{

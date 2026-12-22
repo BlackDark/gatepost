@@ -3,9 +3,7 @@
 URL="${ZITADEL_URL:-http://127-0-0-1.sslip.io:8000}"
 PAT=$(<./machinekey/admin-pat.txt)
 
-# -----------------------------------------------------------------------------
 # Get Org Id
-# -----------------------------------------------------------------------------
 
 meResponse=$(curl -s -X GET -L "${URL}/management/v1/orgs/me" \
   -H "Authorization: Bearer ${PAT}")
@@ -14,9 +12,7 @@ orgId=$(echo $meResponse | jq -r '.org.id')
 
 echo "Org Id: ${orgId}"
 
-# -----------------------------------------------------------------------------
 # Setup Project
-# -----------------------------------------------------------------------------
 
 projectsResponse=$(curl -s -X POST -L "${URL}/management/v1/projects/_search" \
 -H 'Content-Type: application/json' \
@@ -60,9 +56,7 @@ fi
 
 echo "Using Project with Id: ${projectId}"
 
-# -----------------------------------------------------------------------------
 # Setup Application
-# -----------------------------------------------------------------------------
 
 appsResponse=$(curl -s -X POST -L "${URL}/management/v1/projects/${projectId}/apps/_search" \
 -H 'Content-Type: application/json' \
@@ -128,9 +122,7 @@ fi
 
 echo "Using App with Id: ${appId}"
 
-# -----------------------------------------------------------------------------
 # Setup Users
-# -----------------------------------------------------------------------------
 
 function ensureUser() {
   username=$1
