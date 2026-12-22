@@ -2,8 +2,6 @@
 go = "1.27.5"
 golangci-lint = "2.16.0"
 bun = "1.5.0"
-actionlint = "1.7.12"
-zizmor = "1.33.1"
 
 [tasks.test]
 description = "Build and test both Go modules"

@@ -1,21 +1,15 @@
 name: E2E Tests
-# docs/** is skipped: a docs change cannot break the auth behaviour these tests
-# exercise. Dropping that paths-ignore would buy nothing but ~60min of
-# Playwright per docs typo. Go unit tests still run (config_dockeys_test).
 on:
-  push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
-    paths-ignore:
-      - "docs/**"
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to check out. Empty uses the caller ref.
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
 
 permissions: {}
-
-concurrency:
-  group: e2e-tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   test:
@@ -32,6 +26,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       # Note: You cannot connect from the "Warp" terminal for whatever reason.
@@ -120,6 +115,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Setup Bun
