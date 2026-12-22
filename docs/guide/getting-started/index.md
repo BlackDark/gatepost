@@ -22,7 +22,7 @@ experimental:
 ## Configure Middleware
 
 :::caution
-You must set `secret` to your own random 32-character string: the plugin refuses to start with the built-in default.
+You must set `secret` to your own random string of 32 ASCII characters: the plugin refuses to start with the built-in default.
 You can generate one here: https://it-tools.tech/token-generator?length=32
 :::
 
@@ -75,7 +75,7 @@ metadata:
   namespace: traefik
 type: Opaque
 stringData:
-  pluginSecret: "MLFs4TT99kOOq8h3UAVRtYoCTDYXiRcZ"
+  pluginSecret: "<your-random-32-character-secret>"
   providerClientSecret: "<YourClientSecret>"
 ---
 apiVersion: traefik.io/v1alpha1
