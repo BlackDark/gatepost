@@ -1,5 +1,4 @@
 name: E2E Tests
-# Called by ci.yml for code changes, so the `check` gate covers it.
 on:
   workflow_call:
     inputs:
