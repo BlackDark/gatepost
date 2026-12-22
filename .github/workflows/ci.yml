@@ -21,10 +21,6 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # renovate: datasource=npm depName=renovate
-  RENOVATE_VERSION: "45.28.1"
-
 jobs:
   changes:
     if: ${{ !github.event.pull_request.draft }}
@@ -85,33 +81,26 @@ jobs:
     with:
       ref: ${{ needs.changes.outputs.sha }}
 
+  # Not on release calls (`inputs.ref`): the same commit already ran it on the push to main.
+  e2e-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && !inputs.ref
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e-tests.yml # zizmor: ignore[self-repository]
+    with:
+      ref: ${{ needs.changes.outputs.sha }}
+
   config-lint:
     needs: changes
     if: needs.changes.outputs.lint == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.changes.outputs.sha }}
-          persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          install_args: actionlint zizmor
-          cache_save: false
-      - run: actionlint -color
-      - run: zizmor --format=github .github/workflows
-        env:
-          GH_TOKEN: ${{ github.token }} # online audits (known-vulnerable-actions)
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26.15.1
-          package-manager-cache: false
-      - run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict
+    uses: BlackDark/agent-presets/.github/workflows/lint.yml@62b2ad26f13ccfbced844e3e6060e350d6cb9942 # v1.1.0
+    with:
+      ref: ${{ needs.changes.outputs.sha }}
 
   check:
     if: always()
-    needs: [changes, lint, testing, config-lint]
+    needs: [changes, lint, testing, e2e-tests, config-lint]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

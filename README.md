@@ -6,7 +6,6 @@
 Hardened OpenID Connect relying party as a Traefik v3+ plugin and an experimental standalone Envoy `ext_authz` service.
 
 [![CI](https://github.com/BlackDark/gatepost/actions/workflows/ci.yml/badge.svg)](https://github.com/BlackDark/gatepost/actions/workflows/ci.yml)
-[![E2E Tests](https://github.com/BlackDark/gatepost/actions/workflows/e2e-tests.yml/badge.svg)](https://github.com/BlackDark/gatepost/actions/workflows/e2e-tests.yml)
 [![Release](https://img.shields.io/github/v/release/BlackDark/gatepost)](https://github.com/BlackDark/gatepost/releases/latest)
 [![License](https://img.shields.io/github/license/BlackDark/gatepost)](LICENSE)
 
