@@ -17,7 +17,7 @@ For differences in `gatepost-extauthz` (notably `trustedProxies`, which is the `
 :::
 
 :::warning Upgrading from a single `unauthorizedBehavior`
-Starting with this fork's `v0.20.0`, the single `unauthorizedBehavior` option that previously controlled the response for both unauthenticated requests (no/invalid session, HTTP 401) and unauthorized requests (valid session, but failing the `authorization` rules, HTTP 403) has been split into two separate options:
+The single `unauthorizedBehavior` option that previously controlled the response for both unauthenticated requests (no/invalid session, HTTP 401) and unauthorized requests (valid session, but failing the `authorization` rules, HTTP 403) has been split into two separate options:
 
 - `unauthenticatedBehavior` now controls the 401 case.
 - `unauthorizedBehavior` now controls only the 403 case.
@@ -172,7 +172,7 @@ Entries are parsed as CIDR ranges and an unparseable entry fails the whole middl
 This gate applies to **every** absolute URL the plugin builds from the request, not only the `redirect_uri`: the post-login and post-logout redirect targets, the `loginUri` / `logoutUri` links on the error pages, and the scheme/host comparison used to decide whether an inbound request is the OAuth callback. A relative `postLoginRedirectUri` behind an untrusted ingress is therefore redirected to the wrong host too.
 :::
 
-An `X-Forwarded-Proto` value that is not one of `http`, `https`, `ws`, `wss` is ignored with a `WARN` and the scheme falls back to `https` (TLS) or `http`. Only the first entry of a comma-separated forwarded header is used — the hop closest to the client.
+An `X-Forwarded-Proto` value that is not one of `http`, `https`, `ws`, `wss` is ignored with a `WARN` and the scheme falls back to `https` (TLS) or `http`. Only the last entry of a comma-separated forwarded header is used, because earlier entries can be supplied by the client.
 
 
 ### Overridable Authorization Params {#overridable-authorization-params}
