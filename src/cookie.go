@@ -209,15 +209,12 @@ func makeCookieName(config *config.Config, name string) string {
 	return fmt.Sprintf("%s.%s", config.CookieNamePrefix, name)
 }
 
-// clearLegacyCodeVerifierCookies expires shared and per-request PKCE cookies from older implementations.
-// Emits expire Set-Cookie for Hostname() and host-only (empty Domain).
-// Note: net/http rejects Domain values that include a port, so old builds that passed url.Host with a port
-// never actually persisted that Domain — those cookies were host-only and are covered by Domain="".
-// maxLegacyCookiesToExpire bounds how many request-supplied legacy PKCE cookie
-// names we will echo back as expired Set-Cookie headers, so an oversized Cookie
-// header cannot be amplified into a large response.
+// Bounds the request-supplied legacy PKCE cookie names echoed back as expired, so
+// an oversized Cookie header cannot be amplified into a large response.
 const maxLegacyCookiesToExpire = 32
 
+// clearLegacyCodeVerifierCookies expires PKCE cookies from older versions, for
+// Hostname() and host-only (empty Domain; net/http rejects a Domain with a port).
 func clearLegacyCodeVerifierCookies(config *config.Config, rw http.ResponseWriter, req *http.Request, callbackURL *url.URL) {
 	if callbackURL == nil {
 		return

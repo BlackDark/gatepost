@@ -33,6 +33,7 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "https://login.microsoftonline.com/<YourTenantId>/v2.0"
             clientId: "<YourClientId>"

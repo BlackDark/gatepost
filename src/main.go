@@ -29,14 +29,8 @@ import (
 	"github.com/BlackDark/gatepost/src/utils"
 )
 
-// clientIdentityHeaders are the well-known headers a backend or a sibling
-// authenticating proxy treats as proof of authentication. A client can set any
-// header it likes, so leaving them in place lets a caller claim to be any user on
-// every path that reaches the backend without this middleware having verified
-// them: the bypass-rule path, unauthenticatedBehavior: Forward and
-// unauthorizedBehavior: Forward. They are removed unconditionally, on every
-// path. On the authenticated path they are re-set from the verified session by
-// attachHeaders; on the forward paths they are simply absent.
+// Client-settable headers that backends treat as proof of authentication.
+// Removed on every path; attachHeaders re-sets them from a verified session.
 var clientIdentityHeaders = []string{
 	"X-Forwarded-User",
 	"X-Forwarded-Groups",
@@ -47,8 +41,6 @@ var clientIdentityHeaders = []string{
 	"X-Auth-Request-Preferred-Username",
 	"Remote-User",
 	"Remote-Groups",
-	// Token-bearing identity headers: backends that trust these treat them as proof of
-	// authentication, so an unauthenticated request must not be able to supply them.
 	"X-Auth-Request-Access-Token",
 	"X-Auth-Request-Token",
 	"X-Forwarded-Access-Token",
@@ -69,29 +61,20 @@ type Gatepost struct {
 	BypassAuthenticationRule    *rules.RequestCondition
 	RedirectUriWildcardsEnabled bool
 
-	// validIssuer / validAudience are the middleware-owned copies of the
-	// discovery defaults. They are filled in once, under Lock, at the moment
-	// discovery initialises - the config copy is only mutated because
-	// validateTokenLocally (src/oidc.go) reads it directly.
+	// Discovery defaults, set once under Lock. Also copied into the config because
+	// validateTokenLocally reads it directly.
 	validIssuer   string
 	validAudience string
 
-	// sessionWrites tracks when this process last emitted a session ticket per
-	// session, so the idle bound can be made durable without writing a
-	// Set-Cookie on literally every request. See sessionIdleRefreshDue.
+	// See sessionIdleRefreshDue.
 	sessionWrites sessionWriteTracker
 }
 
-// EnsureOidcDiscovery fetches the OIDC discovery document exactly once and
-// publishes it in a safe order: Jwks and the issuer/audience defaults are fully
-// initialised before DiscoveryDocument becomes visible, so a reader that sees a
-// non-nil document also sees everything that depends on it.
-//
-// A failed attempt is not cached, so a temporarily unreachable IdP recovers on
-// the next request.
+// EnsureOidcDiscovery fetches the discovery document once. Jwks and the issuer
+// defaults are set before DiscoveryDocument becomes visible. Failures are not
+// cached, so an unreachable IdP recovers on the next request.
 func (toa *Gatepost) EnsureOidcDiscovery() error {
-	// Fast path under the read lock: unsynchronised reads of DiscoveryDocument
-	// are a data race against the initialisation below.
+	// Unsynchronised reads of DiscoveryDocument would race the initialisation below.
 	toa.Lock.RLock()
 	ready := toa.DiscoveryDocument != nil
 	toa.Lock.RUnlock()
@@ -103,7 +86,6 @@ func (toa *Gatepost) EnsureOidcDiscovery() error {
 	toa.Lock.Lock()
 	defer toa.Lock.Unlock()
 
-	// check again after lock
 	if toa.DiscoveryDocument != nil {
 		return nil
 	}
@@ -123,7 +105,6 @@ func (toa *Gatepost) EnsureOidcDiscovery() error {
 		return err
 	}
 
-	// Apply defaults
 	validIssuer := toa.Config.Provider.ValidIssuer
 	if validIssuer == "" {
 		validIssuer = oidcDiscoveryDocument.Issuer
@@ -136,15 +117,12 @@ func (toa *Gatepost) EnsureOidcDiscovery() error {
 	toa.logger.Log(logging.LevelInfo, "OIDC discovery ok issuer=%s auth=%s",
 		oidcDiscoveryDocument.Issuer, oidcDiscoveryDocument.AuthorizationEndpoint)
 
-	// Everything that DiscoveryDocument consumers depend on is set before the
-	// document itself is published.
 	jwks.Url = oidcDiscoveryDocument.JWKSURI
 	toa.validIssuer = validIssuer
 	toa.validAudience = validAudience
 
-	// src/oidc.go validates tokens against the config values directly, so they
-	// have to be filled in too - but only here, under the write lock, before
-	// publication. Nothing mutates the shared config after this point.
+	// validateTokenLocally reads the config values directly. Nothing mutates the
+	// shared config after this point.
 	toa.Config.Provider.ValidIssuer = validIssuer
 	toa.Config.Provider.ValidAudience = validAudience
 
@@ -153,9 +131,8 @@ func (toa *Gatepost) EnsureOidcDiscovery() error {
 	return nil
 }
 
-// validIssuerOrConfig returns the effective issuer: the middleware-owned copy
-// when discovery initialised, else the configured value (which is what a
-// hand-constructed middleware - tests, the Traefik catalog hack - carries).
+// Falls back to the configured value for a middleware built without discovery
+// (tests, the Traefik catalog hack).
 func (toa *Gatepost) effectiveValidIssuer() string {
 	toa.Lock.RLock()
 	value := toa.validIssuer
@@ -172,10 +149,8 @@ func (toa *Gatepost) effectiveValidIssuer() string {
 	return toa.Config.Provider.ValidIssuer
 }
 
-// requestScheme resolves the scheme to use for absolute URLs. X-Forwarded-Proto
-// is attacker-controlled, so it is only read from a peer listed in
-// trusted_proxies, and only when it names a scheme we are willing to build a URL
-// from.
+// X-Forwarded-Proto is attacker-controlled: honoured only from a trusted proxy
+// and only for schemes we are willing to put into a URL.
 func (toa *Gatepost) requestScheme(req *http.Request) string {
 	if toa.requestFromTrustedProxy(req) {
 		if proto := lastForwardedValue(req.Header.Get("X-Forwarded-Proto")); proto != "" {
@@ -194,13 +169,10 @@ func (toa *Gatepost) requestScheme(req *http.Request) string {
 	return "http"
 }
 
-// requestHost resolves the host to use for absolute URLs, under the same
-// trusted-proxy gating as requestScheme.
+// Same trusted-proxy gating as requestScheme.
 func (toa *Gatepost) requestHost(req *http.Request) string {
 	if toa.requestFromTrustedProxy(req) {
-		// An empty (or whitespace-only) rightmost entry is not a usable value, and
-		// falling back to a client-supplied leftmost entry is exactly the hole this
-		// function exists to close. Fall through to req.Host instead.
+		// Never fall back to a client-supplied leftmost entry; use req.Host instead.
 		if host := lastForwardedValue(req.Header.Get("X-Forwarded-Host")); host != "" {
 			return host
 		}
@@ -213,8 +185,6 @@ func (toa *Gatepost) fullHost(req *http.Request) string {
 	return toa.requestScheme(req) + "://" + toa.requestHost(req)
 }
 
-// ensureAbsoluteUrl is the trusted-proxy aware replacement for
-// utils.EnsureAbsoluteUrl.
 func (toa *Gatepost) ensureAbsoluteUrl(req *http.Request, rawUrl string) string {
 	if strings.HasPrefix(rawUrl, "http://") || strings.HasPrefix(rawUrl, "https://") {
 		return rawUrl
@@ -227,9 +197,7 @@ func (toa *Gatepost) ensureAbsoluteUrl(req *http.Request, rawUrl string) string 
 	return toa.fullHost(req) + rawUrl
 }
 
-// requestFromTrustedProxy reports whether the request arrived from a proxy the
-// operator declared in trusted_proxies. An empty list trusts nothing, which is
-// the same fail-closed default cmd/gatepost-extauthz uses.
+// An empty trusted_proxies list trusts nothing.
 func (toa *Gatepost) requestFromTrustedProxy(req *http.Request) bool {
 	if toa.Config == nil || len(toa.Config.TrustedProxyNets) == 0 {
 		return false
@@ -249,9 +217,7 @@ func (toa *Gatepost) requestFromTrustedProxy(req *http.Request) bool {
 	return false
 }
 
-// peerIP extracts the IP from an http.Request.RemoteAddr, which carries a port
-// in the server case and may be a bare IP (or a bracketed IPv6 literal with a
-// zone) in other cases.
+// RemoteAddr may carry a port, be a bare IP, or be a bracketed IPv6 with zone.
 func peerIP(remoteAddr string) net.IP {
 	if remoteAddr == "" {
 		return nil
@@ -279,23 +245,10 @@ func validForwardedProto(proto string) bool {
 	return false
 }
 
-// lastForwardedValue returns the RIGHTMOST entry of a possibly comma-separated
-// forwarding header.
-//
-// The rightmost entry is the one appended by the hop closest to us. Every entry to
-// its left travelled through hops we did not vet, and in the most common deployment
-// the leftmost entry is literally whatever the client sent - a client that sends
-// "X-Forwarded-Host: evil.example, real.example" through an APPENDING trusted proxy
-// produces exactly that header, where "real.example" is the trusted proxy's own entry
-// and "evil.example" is attacker-controlled. Reading leftmost therefore let a client
-// choose the host and scheme that end up in the redirect_uri sent to the IDP and in
-// every absolute URL this middleware emits.
-//
-// This is safe for both proxy styles: a REPLACING proxy emits a single entry, for
-// which rightmost == leftmost, so the value it sets is still honoured.
-//
-// Returns "" when the header is absent, empty, or its rightmost entry is
-// whitespace-only, so the caller falls back to the request's own values.
+// Returns the RIGHTMOST entry: it is appended by the closest (trusted) hop.
+// Everything to its left, the leftmost especially, may be client-supplied and
+// would end up in redirect_uri. A replacing proxy emits a single entry, so it
+// is still honoured. Returns "" when there is no usable value.
 func lastForwardedValue(value string) string {
 	value = strings.TrimSpace(value)
 	if index := strings.LastIndex(value, ","); index >= 0 {
@@ -305,8 +258,7 @@ func lastForwardedValue(value string) string {
 	return value
 }
 
-// GetAbsoluteCallbackURL always returns a copy of the configured callback URL
-// so callers may modify it without mutating the shared CallbackURL.
+// Always a copy, so callers may modify it.
 func (toa *Gatepost) GetAbsoluteCallbackURL(req *http.Request) *url.URL {
 	abs := *toa.CallbackURL
 	if !utils.UrlIsAbsolute(&abs) {
@@ -317,8 +269,7 @@ func (toa *Gatepost) GetAbsoluteCallbackURL(req *http.Request) *url.URL {
 }
 
 func (toa *Gatepost) isCallbackRequest(req *http.Request) bool {
-	// Compare against the decoded path, like every other route match below, and
-	// never mutate req.URL.
+	// Match the decoded path; never mutate req.URL.
 	if !pathMatchesRoute(req.URL.Path, toa.CallbackURL.Path) {
 		return false
 	}
@@ -331,15 +282,13 @@ func (toa *Gatepost) isCallbackRequest(req *http.Request) bool {
 	return true
 }
 
-// pathMatchesRoute matches a decoded request path against a configured route:
-// either exactly, or below it with a trailing slash. Never a bare prefix, so
-// /logout does not swallow /logout-history and /logins is not a login.
+// Exact match or a sub-path, never a bare prefix: /logout must not match
+// /logout-history.
 func pathMatchesRoute(requestPath, route string) bool {
 	if route == "" {
 		return false
 	}
 
-	// Normalise the route so a configured trailing slash is not a difference.
 	trimmed := strings.TrimSuffix(route, "/")
 	if trimmed == "" {
 		trimmed = "/"
@@ -356,9 +305,7 @@ func pathMatchesRoute(requestPath, route string) bool {
 	return strings.HasPrefix(requestPath, trimmed+"/")
 }
 
-// pathMatchesConfiguredRoute matches the request's decoded path against a
-// configured route. The raw RequestURI (query string and percent-encoding
-// included) is deliberately not used.
+// Uses the decoded path, deliberately not the raw RequestURI.
 func (toa *Gatepost) pathMatchesConfiguredRoute(req *http.Request, route string) bool {
 	return pathMatchesRoute(req.URL.Path, route)
 }
@@ -390,10 +337,8 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// A route the operator explicitly declared public must not depend on the
-	// IdP being reachable: an IdP outage used to turn a public route into a 500.
-	// Only short-circuit when there is no session material that would have to be
-	// validated (and would therefore need discovery).
+	// An IdP outage must not break public routes, so skip discovery when there is
+	// no session material to validate.
 	if isPublic && !toa.hasSessionMaterial(req) {
 		toa.forwardToUpstream(rw, req)
 		return
@@ -413,7 +358,6 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	sess, updateSession, claims, err := toa.getSessionForRequest(req)
 
 	if err == nil && sess != nil {
-		// Handle logout
 		if toa.pathMatchesConfiguredRoute(req, toa.Config.LogoutUri) {
 			toa.handleLogout(rw, req, sess)
 			return
@@ -424,9 +368,7 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 			return
 		}
 
-		// If this request is using external authentication by using a header or custom cookie,
-		// we need to validate the authorization on every request.
-		// Ensure the session is authorized
+		// External header/cookie authentication has no login step, so authorize every request.
 		if sess.Id == "AuthorizationHeader" || sess.Id == "AuthorizationCookie" || toa.Config.Authorization.CheckOnEveryRequest {
 			sess.IsAuthorized = isAuthorized(toa.logger, toa.Config.Authorization, claims)
 		}
@@ -436,12 +378,9 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 			return
 		}
 
-		// Strip the internal cookies and any client-supplied identity headers
-		// FIRST, then attach the configured headers, so a configured identity
-		// header is Set from the session rather than deleted again (or inherited).
+		// Sanitize first, then attach, so configured identity headers come from the session.
 		toa.sanitizeForUpstream(req)
 
-		// Attach upstream headers
 		err = toa.attachHeaders(req, sess, claims, isPublic, sess.IsAuthorized)
 		if err != nil {
 			toa.internalError(rw, "Authentication is temporarily unavailable", "attaching headers", err)
@@ -449,17 +388,13 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		}
 
 		if toa.sessionStoreDue(sess.Id, updateSession) {
-			// A ticket that could not be sealed has already been answered with a 500.
-			// The response is committed: forwarding now would splice a backend body
-			// onto our error, and the backend would serve a request whose session we
-			// just declared unpersistable. Stop here.
+			// The 500 is already written; forwarding would splice the backend body onto it.
 			if toa.storeSessionAndAttachCookie(sess, rw) != nil {
 				return
 			}
 			toa.sessionWrites.mark(sess.Id)
 		}
 
-		// Forward the request
 		toa.next.ServeHTTP(rw, req)
 		return
 	}
@@ -470,7 +405,7 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	}
 
 	if toa.pathMatchesConfiguredRoute(req, toa.Config.FrontChannelLogoutUri) {
-		// Idempotent: already logged out / no session. Do not clear cookies or require auth.
+		// Idempotent: no session is already logged out. Do not clear cookies or require auth.
 		toa.writeSuccessfulLogout(rw, req)
 		return
 	}
@@ -482,7 +417,6 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 		toa.logger.Log(logging.LevelDebug, "session unavailable host=%s path=%s", req.Host, req.URL.Path)
 	}
 
-	// Clear the session cookie
 	_ = clearChunkedCookie(toa.Config, rw, req, getSessionCookieName(toa.Config))
 
 	// Avoid handleUnauthenticated triggering a login that returns straight to LogoutUri.
@@ -494,9 +428,7 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	toa.handleUnauthenticated(rw, req)
 }
 
-// hasSessionMaterial reports whether the request carries anything that would
-// have to be validated before it can be forwarded: a session cookie (including
-// its chunks) or a configured external Authorization header/cookie.
+// Session cookie (including chunks) or external Authorization header/cookie.
 func (toa *Gatepost) hasSessionMaterial(req *http.Request) bool {
 	if ticket, err := readChunkedCookie(req, getSessionCookieName(toa.Config)); err == nil && ticket != "" {
 		return true
@@ -517,21 +449,9 @@ func (toa *Gatepost) hasSessionMaterial(req *http.Request) bool {
 	return false
 }
 
-// forwardToUpstream strips the internal cookies and every client-supplied
-// identity header, then forwards. It is only used on paths where there is no
-// verified identity to convey: a bypassAuthenticationRule match,
-// unauthenticatedBehavior: Forward, and unauthorizedBehavior: Forward.
-//
-// No configured header is attached here on purpose. Every caller reaches this
-// function without claims, and text/template renders a nil-map field access as
-// the literal string "<no value>". Setting a header with that value is worse
-// than not setting it: a backend that treats the PRESENCE of an identity header
-// as proof of authentication (X-Forwarded-User, X-Auth-Request-User, ...) would
-// accept an unauthenticated caller. Stripping the spoofable headers stays; it
-// is the only thing this path may do to the identity headers.
-//
-// Header attachment for authenticated requests happens in ServeHTTP, where a
-// real session and claims exist.
+// Only for paths without a verified identity (bypass rule, Forward behaviours).
+// No configured header is attached: without claims templates render "<no value>",
+// and a backend trusting the mere presence of an identity header would accept it.
 func (toa *Gatepost) forwardToUpstream(rw http.ResponseWriter, req *http.Request) {
 	toa.sanitizeForUpstream(req)
 
@@ -539,7 +459,6 @@ func (toa *Gatepost) forwardToUpstream(rw http.ResponseWriter, req *http.Request
 }
 
 func (toa *Gatepost) sanitizeForUpstream(req *http.Request) {
-	// Remove all internal cookies from the request before forwarding
 	keepCookies := make([]*http.Cookie, 0)
 
 	for _, c := range req.Cookies() {
@@ -554,16 +473,9 @@ func (toa *Gatepost) sanitizeForUpstream(req *http.Request) {
 		req.AddCookie(c)
 	}
 
-	// Remove client-supplied identity headers. They are attacker-controlled and
-	// must never reach a backend that trusts them, on any path. The operator's
-	// configured header names are identity headers by definition: attachHeaders
-	// skips a header whose includeWhen gate is closed (and the forward paths
-	// attach none), which would otherwise leave the client's copy in place. On
-	// the authenticated path attachHeaders re-sets them afterwards.
-	//
-	// Names are compared with '-' and '_' treated alike, in any mix: backends
-	// that map headers to CGI/WSGI-style variables cannot tell X-Forwarded-User,
-	// X_Forwarded_User and X-Forwarded_User apart.
+	// Configured header names are identity headers too: attachHeaders skips closed
+	// includeWhen gates, which would leave the client's copy in place.
+	// '-' and '_' compare equal because CGI/WSGI-style backends cannot tell them apart.
 	configured := make(map[string]struct{}, len(toa.Config.Headers))
 	for index := range toa.Config.Headers {
 		configured[normalizeHeaderName(toa.Config.Headers[index].Name)] = struct{}{}
@@ -579,7 +491,6 @@ func (toa *Gatepost) sanitizeForUpstream(req *http.Request) {
 	}
 }
 
-// wellKnownIdentityHeaders is clientIdentityHeaders in normalized form.
 var wellKnownIdentityHeaders = func() map[string]struct{} {
 	out := make(map[string]struct{}, len(clientIdentityHeaders))
 	for _, name := range clientIdentityHeaders {
@@ -588,17 +499,14 @@ var wellKnownIdentityHeaders = func() map[string]struct{} {
 	return out
 }()
 
-// normalizeHeaderName folds case and treats '-' and '_' as the same character.
 func normalizeHeaderName(name string) string {
 	return strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 }
 
-// hasDotSegments reports whether a request path contains a ".." segment (including
-// with path parameters such as "..;"), also when percent-encoded more than once.
-// Go decodes %2e%2e and %2f in URL.Path but does not clean it, so a path like
-// /public/..%2Fadmin or /public/..;/admin matches a /public prefix while a
-// normalizing backend resolves it to /admin. Backslash counts as a separator
-// because some backends treat it like '/'.
+// Reports ".." segments (also "..;" and multiply percent-encoded ones). Go decodes
+// %2e and %2f in URL.Path without cleaning it, so /public/..%2Fadmin matches a
+// /public prefix while a normalizing backend resolves it to /admin. Some
+// backends treat backslash like '/'.
 func hasDotSegments(path string) bool {
 	for depth := 0; depth < 3; depth++ {
 		for _, segment := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
@@ -620,17 +528,15 @@ func hasDotSegments(path string) bool {
 	return false
 }
 
-// sessionWriteTracker remembers, per session id, when this process last emitted
-// a session ticket.
+// Per session id, when this process last emitted a session ticket.
 type sessionWriteTracker struct {
 	lock  sync.Mutex
 	last  map[string]time.Time
 	count int
 }
 
-// maxTrackedSessions bounds the tracker. Sessions are stateless, so this map
-// grows with the number of sessions seen by this process; dropping it wholesale
-// is safe because a missing entry only means "write a ticket again sooner".
+// Dropping the whole map when full is safe: a missing entry only means writing
+// a ticket again sooner.
 const maxTrackedSessions = 20000
 
 func (t *sessionWriteTracker) lastWrite(sessionId string) (time.Time, bool) {
@@ -658,21 +564,12 @@ func (t *sessionWriteTracker) mark(sessionId string) {
 	t.count++
 }
 
-// sessionIdleRefreshDue reports whether the durable LastUsedAt of this session
-// has aged enough that session_idle_timeout_seconds would not actually be
-// enforced.
-//
-// LastUsedAt only survives when the ticket is rewritten, so a session that is
-// accepted but never renewed keeps a stale timestamp in the browser. Rewriting
-// the ticket on every request would emit a Set-Cookie per request; instead the
-// ticket is rewritten when the last write is older than a quarter of the idle
-// bound, capped at 60s. That keeps the durable timestamp at most that much older
-// than reality, so a session can outlive the idle bound by at most one refresh
-// interval instead of indefinitely.
+// LastUsedAt only survives when the ticket is rewritten. To avoid a Set-Cookie
+// per request it is rewritten after a quarter of the idle bound (max 60s), so a
+// session can outlive the bound by at most that interval.
 func (toa *Gatepost) sessionIdleRefreshDue(sessionId string) bool {
-	// AuthorizationHeader / AuthorizationCookie are per-request pseudo-sessions
-	// with no cookie of their own; re-storing them would mint a session cookie
-	// out of a header value.
+	// Header/cookie pseudo-sessions have no cookie; storing one would mint a session
+	// cookie out of a header value.
 	if sessionId == "" || sessionId == "AuthorizationHeader" || sessionId == "AuthorizationCookie" {
 		return false
 	}
@@ -696,44 +593,25 @@ func (toa *Gatepost) sessionIdleRefreshDue(sessionId string) bool {
 
 	lastWrite, ok := toa.sessionWrites.lastWrite(sessionId)
 	if !ok {
-		// First time this process serves this session: write the ticket once so a
-		// real LastUsedAt exists.
+		// First sight in this process: write once so a real LastUsedAt exists.
 		return true
 	}
 
 	return time.Since(lastWrite) >= time.Duration(interval)*time.Second
 }
 
-// sessionStoreDue is the single decision point for re-sealing a session ticket on
-// an authenticated request. It exists so every reason to persist a session
-// (renewal, idle-bound durability, lifetime-stamp durability) is decided in one
-// place, and so the FIX 4 backfill rule cannot drift from the machinery that
-// carries it.
+// The single decision point for re-sealing a ticket on an authenticated request.
 func (toa *Gatepost) sessionStoreDue(sessionId string, updatedSession bool) bool {
 	return updatedSession ||
 		toa.sessionIdleRefreshDue(sessionId) ||
 		toa.sessionLifetimeStampDue(sessionId)
 }
 
-// sessionLifetimeStampDue reports whether the durable ticket this request arrived
-// with may be missing its session_created_at stamp, and therefore has to be
-// re-sealed once so maxSessionLifetimeSeconds becomes enforceable.
-//
-// A ticket sealed before the lifetime bounds existed carries no CreatedAt, and the
-// backfill that TryGetSession performs is in-memory only: without a re-store it is
-// thrown away at the end of the request, so the absolute bound would only start
-// counting at the first renewal - effectively unbounded when session_idle_timeout_
-// seconds is 0 and tokens are never renewed.
-//
-// There is no way to ask a stateless cookie whether it was stamped, so this uses
-// the existing sessionWriteTracker: a session id this process has never written a
-// ticket for is a ticket this process did not seal, and that is exactly the
-// condition under which the stamp may be missing. It fires at most once per session
-// per process, and only when the operator configured an absolute bound at all -
-// re-stamping is harmless because StoreSession only sets CreatedAt when it is zero.
-// The per-request AuthorizationHeader/AuthorizationCookie pseudo-sessions are
-// excluded for the same reason as in sessionIdleRefreshDue: they have no cookie of
-// their own, and re-storing one would mint a session cookie out of a header value.
+// Tickets sealed before the lifetime bounds existed carry no CreatedAt, and the
+// backfill in TryGetSession is in-memory only. A stateless cookie cannot be asked
+// whether it is stamped, so re-store once per session this process has not
+// written yet, only when an absolute bound is configured. Pseudo-sessions are
+// excluded as in sessionIdleRefreshDue.
 func (toa *Gatepost) sessionLifetimeStampDue(sessionId string) bool {
 	if toa.Config == nil || toa.Config.MaxSessionLifetimeSeconds <= 0 {
 		return false
@@ -760,8 +638,6 @@ func withSuffixPrefix(suffixPrefix string, values any, format string) any {
 	return fmt.Sprintf(format, fmt.Sprint(valueOf), suffixPrefix)
 }
 
-// headerTemplateFuncs is built once at package level: rebuilding the FuncMap per
-// header per request was pure overhead on the hot path.
 var headerTemplateFuncs = template.FuncMap{
 	"withPrefix": func(prefix string, values any) any {
 		return withSuffixPrefix(prefix, values, "%[2]s%[1]s")
@@ -805,9 +681,7 @@ func (toa *Gatepost) attachHeaders(req *http.Request, session *session.SessionSt
 		evalContext["idToken"] = session.IdToken
 		evalContext["refreshToken"] = session.RefreshToken
 
-		// Iterate by index: ranging over Config.Headers copies the HeaderConfig
-		// values, so the parsed template was written to a copy and thrown away,
-		// re-parsing every template through reflection on every request.
+		// Iterate by index: ranging would copy each HeaderConfig and its parsed template.
 		for index := range toa.Config.Headers {
 			header := &toa.Config.Headers[index]
 
@@ -820,9 +694,7 @@ func (toa *Gatepost) attachHeaders(req *http.Request, session *session.SessionSt
 			}
 
 			if header.Value != "" {
-				// The template is compiled once in New(). Caching it lazily here would mean
-				// every concurrent first request writing the same shared config element, so
-				// a nil template can only mean a header added after construction.
+				// Compiled in New(); caching here would race. Nil only for a header added later.
 				tpl := header.Template
 				if tpl == nil {
 					parsed, err := newTemplate().Parse(header.Value)
@@ -886,9 +758,8 @@ func (toa *Gatepost) attachHeaders(req *http.Request, session *session.SessionSt
 	return nil
 }
 
-// internalError logs the real reason server-side and returns a short generic
-// message. Internal error text carries IDP endpoints, config detail and
-// upstream URLs that must not reach an unauthenticated caller.
+// Internal error text carries IdP endpoints and config detail, so callers only
+// get publicMessage.
 func (toa *Gatepost) internalError(rw http.ResponseWriter, publicMessage string, context string, err error) {
 	if err != nil {
 		toa.logger.Log(logging.LevelError, "%s: %s", context, err.Error())
@@ -910,8 +781,7 @@ func (toa *Gatepost) handleCallback(rw http.ResponseWriter, req *http.Request) {
 	state, err := oidc.UnsealState(base64State, toa.Config.Secret)
 	if err != nil {
 		if errors.Is(err, oidc.ErrStateExpired) {
-			// A login that took longer than the state lifetime is not an internal
-			// error: tell the user to start again instead of showing an opaque 500.
+			// An expired state is not an internal error: tell the user to start again.
 			toa.logger.Log(logging.LevelInfo, "OIDC login state expired (%v), the user has to start the login again", err.Error())
 			http.Error(rw, "Your login request expired. Please start again.", http.StatusUnauthorized)
 			return
@@ -955,19 +825,12 @@ func (toa *Gatepost) handleCallback(rw http.ResponseWriter, req *http.Request) {
 
 		claims, err := toa.validateCallbackToken(rw, token, state)
 		if err != nil {
-			// validateCallbackToken has already answered the request.
 			return
 		}
 
-		// provider.max_auth_age_seconds is a STEP-UP control, and it is only ever sent
-		// to the IdP on a challenge request (see authParamsForChallenge). Enforcing a
-		// fresh auth_time on a plain login is therefore incoherent - the IdP was never
-		// asked to re-authenticate, and with verification_token: Introspection the
-		// claims carry no auth_time at all, so every ordinary login would 403 and lock
-		// every user out of a route that was merely configured with the feature.
-		//
-		// When the request WAS a challenge the control means what it says, and it fails
-		// closed: a stale or missing auth_time is refused, with no session issued.
+		// max_age is only sent on challenge requests, so only those may require a fresh
+		// auth_time. Enforcing it on plain logins would lock everyone out (introspection
+		// claims carry no auth_time at all).
 		if state.IsChallenge && !toa.authTimeIsFresh(claims, time.Now()) {
 			toa.logger.Log(logging.LevelWarn, "Rejecting login: the IDP authentication is older than provider.max_auth_age_seconds")
 			toa.writeUnauthorizedError(rw, req)
@@ -976,14 +839,9 @@ func (toa *Gatepost) handleCallback(rw http.ResponseWriter, req *http.Request) {
 
 		sess, err := toa.establishSession(rw, token, claims, state)
 		if err != nil {
-			// establishSession has already answered the request with a 500. Continuing
-			// would write a second status onto the committed response (and could
-			// redirect a login whose session was never sealed).
 			return
 		}
 
-		// One high-signal line per successful login: which subject authenticated on
-		// which host, and whether it satisfied the configured claim assertions.
 		sub, _ := claims["sub"].(string)
 		toa.logger.Log(logging.LevelInfo, "login ok host=%s sub=%s authorized=%t",
 			req.Host, sub, sess.IsAuthorized)
@@ -1005,7 +863,6 @@ func (toa *Gatepost) handleCallback(rw http.ResponseWriter, req *http.Request) {
 	case "Logout":
 		toa.logger.Log(logging.LevelDebug, "Post logout. Clearing cookie.")
 
-		// Clear the cookie
 		_ = clearChunkedCookie(toa.Config, rw, req, getSessionCookieName(toa.Config))
 	case "RedirectThenLogin":
 		toa.redirectToProvider(rw, req, redirectUrl, state.IsChallenge)
@@ -1017,12 +874,8 @@ func (toa *Gatepost) handleCallback(rw http.ResponseWriter, req *http.Request) {
 	http.Redirect(rw, req, redirectUrl, http.StatusFound)
 }
 
-// validateCallbackToken runs the configured token validation for the callback
-// and returns the resulting claims.
-//
-// It writes the error response itself and returns a non-nil error in that case;
-// a nil error means claims are usable. The bool returned by introspectToken is
-// honoured here: a revoked or expired token must not produce a session.
+// Writes the error response itself when it returns an error. An inactive
+// introspection result must not produce a session.
 func (toa *Gatepost) validateCallbackToken(rw http.ResponseWriter, token *oidc.OidcTokenResponse, state *oidc.OidcState) (map[string]interface{}, error) {
 	tokenValidation := toa.Config.Provider.TokenValidation
 
@@ -1036,8 +889,7 @@ func (toa *Gatepost) validateCallbackToken(rw http.ResponseWriter, token *oidc.O
 	case "Introspection":
 		usedToken = token.AccessToken
 	default:
-		// src.New rejects an unusable verification_token at startup; this branch is
-		// defence in depth for a config that bypasses New.
+		// New() rejects this; defence in depth for a config that bypasses it.
 		toa.logger.Log(logging.LevelError, "Invalid value '%s' for verification_token", tokenValidation)
 		http.Error(rw, "Authentication is temporarily unavailable", http.StatusInternalServerError)
 		return nil, errors.New("invalid verification_token")
@@ -1099,11 +951,8 @@ func (toa *Gatepost) validateCallbackToken(rw http.ResponseWriter, token *oidc.O
 	return claims, nil
 }
 
-// establishSession creates the session for a validated callback and attaches it
-// to the response.
-//
-// A non-nil error means the session could not be sealed; the response has already
-// been answered with a 500 and the caller must return without touching rw again.
+// A non-nil error means the session could not be sealed and a 500 has already
+// been written.
 func (toa *Gatepost) establishSession(rw http.ResponseWriter, token *oidc.OidcTokenResponse, claims map[string]interface{}, state *oidc.OidcState) (*session.SessionState, error) {
 	isAuthorized := isAuthorized(toa.logger, toa.Config.Authorization, claims)
 
@@ -1119,8 +968,6 @@ func (toa *Gatepost) establishSession(rw http.ResponseWriter, token *oidc.OidcTo
 	}
 
 	if err := toa.storeSessionAndAttachCookie(sess, rw); err != nil {
-		// The 500 is already written. Returning nil here stops the caller from
-		// redirecting the user onwards with a session that was never persisted.
 		return nil, err
 	}
 	toa.sessionWrites.mark(sess.Id)
@@ -1137,8 +984,7 @@ func (toa *Gatepost) handleLogout(rw http.ResponseWriter, req *http.Request, ses
 
 	// https://openid.net/specs/openid-connect-rpinitiated-1_0.html
 
-	// Revoke first: a failure here must never keep the user in a session they
-	// asked to end, so it is logged at WARN and logout continues either way.
+	// Revoke first, but a failure must never keep the user in the session.
 	if err := toa.revokeToken(req.Context(), session.RefreshToken); err != nil {
 		toa.logger.Log(logging.LevelWarn, "Token revocation failed, continuing with logout: %s", err.Error())
 	}
@@ -1229,13 +1075,9 @@ func secureStringEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-// handleFrontchannelLogout implements OpenID Connect Front-Channel Logout 1.0 with hardened checks.
-//
-// Per the spec a logout notification MUST carry either sid or id_token_hint.
-// iss alone is identical for every user of the provider, so accepting it would
-// let a single unauthenticated GET (an <img> tag, an iframe) log any visitor
-// out. Both are therefore required and compared against the session in constant
-// time; a rejected notification never clears the cookie.
+// OIDC Front-Channel Logout 1.0. iss is the same for every user, so sid or
+// id_token_hint is also required (constant-time compare); otherwise any <img>
+// tag could log visitors out. Rejected notifications keep the cookie.
 func (toa *Gatepost) handleFrontchannelLogout(rw http.ResponseWriter, req *http.Request, sess *session.SessionState, claims map[string]interface{}) {
 	iss := req.URL.Query().Get("iss")
 	if iss == "" {
@@ -1287,8 +1129,7 @@ func (toa *Gatepost) handleFrontchannelLogout(rw http.ResponseWriter, req *http.
 		return
 	}
 
-	// Best effort: revoking this session's refresh token must never block the
-	// logout, so failures are logged and the cookie is cleared regardless.
+	// Best effort: revocation must never block the logout.
 	if err := toa.revokeToken(req.Context(), sess.RefreshToken); err != nil {
 		toa.logger.Log(logging.LevelWarn, "Token revocation failed, continuing with frontchannel logout: %s", err.Error())
 	}
@@ -1319,25 +1160,18 @@ func (toa *Gatepost) writeSuccessfulLogout(rw http.ResponseWriter, req *http.Req
 func (toa *Gatepost) handleUnauthenticated(rw http.ResponseWriter, req *http.Request) {
 	switch toa.Config.UnauthenticatedBehavior {
 	case "Challenge":
-		// Handle login
 		toa.handleLogin(rw, req, false, "")
 	case "Unauthorized":
-		// Respond with 401 Unauthorized
 		toa.writeUnauthenticatedError(rw, req)
 	case "Forward":
-		// Forward request, with every client-supplied identity header stripped and
-		// no configured header set: there is no verified identity to convey.
 		toa.forwardToUpstream(rw, req)
 	case "Auto":
 		if utils.IsHtmlRequest(req) {
-			// Handle login for HTML requests
 			toa.handleLogin(rw, req, false, "")
 		} else {
-			// Respond with 401 Unauthorized for non-HTML requests
 			toa.writeUnauthenticatedError(rw, req)
 		}
 	default:
-		// Respond with 401 Unauthorized as a fallback
 		toa.writeUnauthenticatedError(rw, req)
 	}
 }
@@ -1376,9 +1210,6 @@ func (toa *Gatepost) handleUnauthorized(rw http.ResponseWriter, req *http.Reques
 			http.Redirect(rw, req, redirectUrlOverride, http.StatusFound)
 			return
 		}
-		// The session is valid but not authorized for this route. It carries no
-		// verified identity for the upstream (claims are not evaluated on this
-		// path), so only the spoofable client headers are stripped.
 		toa.forwardToUpstream(rw, req)
 	default:
 		toa.writeUnauthorizedError(rw, req)
@@ -1414,7 +1245,6 @@ func (toa *Gatepost) handleLogin(rw http.ResponseWriter, req *http.Request, isCh
 	if redirectUrlOverride != "" {
 		redirectUrl = redirectUrlOverride
 	} else {
-		// If the user specified one on the /login request, use this one
 		redirectUriFromQuery, err := utils.ValidateRedirectUri(req.URL.Query().Get("redirect_uri"), toa.Config.ValidPostLoginRedirectUris, toa.RedirectUriWildcardsEnabled)
 		if err != nil {
 			toa.logger.Log(logging.LevelError, "Login redirect rejected: %s", err.Error())
@@ -1449,22 +1279,17 @@ func (toa *Gatepost) handleLogin(rw http.ResponseWriter, req *http.Request, isCh
 // needsDoubleRedirect reports whether login must bounce through the callback
 // URL before the IdP redirect.
 //
-// The LoginCsrf cookie is host-only and is attached on the hop that redirects
-// to the IdP. A callback on another origin never sees a cookie set on the app
-// host, so that hop has to be the callback origin. This is independent of
-// PKCE: the cookie is required either way (ADR 0003).
+// The LoginCsrf cookie is host-only and set on the hop to the IdP, so that hop
+// must be on the callback origin. Required with or without PKCE (ADR 0003).
 func (toa *Gatepost) needsDoubleRedirect(req *http.Request) bool {
 	callback := toa.GetAbsoluteCallbackURL(req)
 	if originsMatch(toa.requestScheme(req), toa.requestHost(req), callback.Scheme, callback.Host) {
 		return false
 	}
 
-	// The browser was already sent to this callback host and came back with the
-	// bounce state, but the request still does not match the configured origin
-	// (for example TLS is terminated in front of an empty trustedProxies list,
-	// or a proxy appends :443 while the entrypoint is HTTP). Redirecting to
-	// the same host again would loop. A bounce state on a different host must
-	// still be sent to the callback host.
+	// Already bounced to this host but the origin still differs (TLS termination
+	// with empty trustedProxies, or a proxy appending :443): redirecting again
+	// would loop.
 	if pathMatchesRoute(req.URL.Path, callback.Path) &&
 		hostsLooselyMatch(toa.requestHost(req), callback.Host) &&
 		requestHasBounceState(toa, req) {
@@ -1768,8 +1593,7 @@ func (toa *Gatepost) doubleRedirectToProvider(rw http.ResponseWriter, req *http.
 		"state": {stateBase64},
 	}
 
-	// Only the overrides travel here; the configured parameters are applied when
-	// the callback runs redirectToProvider for the sealed state.
+	// Only overrides travel here; configured params are applied by redirectToProvider.
 	for key := range toa.Config.AuthorizationParams {
 		if reservedAuthorizationParams[key] {
 			continue

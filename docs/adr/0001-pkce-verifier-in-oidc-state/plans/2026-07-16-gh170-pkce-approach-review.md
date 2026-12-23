@@ -2,8 +2,8 @@
 
 **Plans reviewed**
 
-- Approach A: `2026-07-16-gh170-pkce-state-embedded-verifier.md` (encrypt verifier into OIDC `state`)
-- Approach B: `2026-07-16-gh170-pkce-per-request-cookies.md` (unique `CodeVerifier.<nonce>` cookies + `cvk`)
+- Approach A: encrypt the verifier into OIDC `state`
+- Approach B: unique `CodeVerifier.<nonce>` cookies + `cvk`
 
 **Code checked (workspace = `fix/gh-170`, incomplete B):** `src/main.go` (`redirectToProvider`, `handleCallback`), `src/oidc.go` (`exchangeAuthCode`), `src/oidc/state.go`, `src/cookie.go`, `src/utils/utils.go` (`Encrypt`/`Decrypt` use AES-GCM + **StdEncoding**). `main` still uses one shared `CodeVerifier` cookie and `CallbackURL.Host` (port-sensitive Domain).
 

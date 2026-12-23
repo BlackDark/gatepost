@@ -17,11 +17,12 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "${PROVIDER_URL}"
             clientId: "${CLIENT_ID}"
             clientSecret: "${CLIENT_SECRET}"
-          // highlight-next-line
+          # highlight-next-line
           bypassAuthenticationRule: "PathPrefix(`/public`) || HeaderRegexp(`X-Real-Ip`, `^172\\.18\\.`)"
 ```
 

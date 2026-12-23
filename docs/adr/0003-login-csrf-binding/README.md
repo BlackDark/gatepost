@@ -2,7 +2,7 @@
 
 **Status:** Accepted  
 **Date:** 2026-07-19  
-**Related:** [ADR 0002](../0002-sealed-oidc-state/), `docs/tasks.md` Task 2
+**Related:** [ADR 0002](../0002-sealed-oidc-state/)
 
 ## Context
 

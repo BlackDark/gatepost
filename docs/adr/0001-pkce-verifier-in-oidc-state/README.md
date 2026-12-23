@@ -19,8 +19,6 @@ Supporting material for this decision:
 
 | Doc | Role |
 |-----|------|
-| [plans/2026-07-16-gh170-pkce-state-embedded-verifier.md](plans/2026-07-16-gh170-pkce-state-embedded-verifier.md) | Implementation plan — Approach A |
-| [plans/2026-07-16-gh170-pkce-per-request-cookies.md](plans/2026-07-16-gh170-pkce-per-request-cookies.md) | Implementation plan — Approach B |
 | [plans/2026-07-16-gh170-pkce-approach-review.md](plans/2026-07-16-gh170-pkce-approach-review.md) | Comparative review (pros/cons, security, recommendation) |
 
 ## Decision
@@ -51,5 +49,5 @@ Optionally expire legacy `CodeVerifier` / `CodeVerifier.*` cookies on redirect/c
 
 ### Follow-ups
 
-- Implement per Approach A plan + review deltas (S256 round-trip tests, exchange fail-closed, orphan cookie clear).
+- Implement Approach A with the review deltas (S256 round-trip tests, exchange fail-closed, orphan cookie clear).
 - Track separate ADR/issue if full-state integrity (signed/encrypted state blob) is required.

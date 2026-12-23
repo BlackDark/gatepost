@@ -15,7 +15,6 @@ import (
 )
 
 func (toa *Gatepost) getSessionForRequest(req *http.Request) (*session.SessionState, bool, map[string]interface{}, error) {
-	// Use AuthorizationHeader, if present
 	if toa.Config.AuthorizationHeader != nil && toa.Config.AuthorizationHeader.Name != "" {
 		authHeader := req.Header.Get(toa.Config.AuthorizationHeader.Name)
 
@@ -45,7 +44,6 @@ func (toa *Gatepost) getSessionForRequest(req *http.Request) (*session.SessionSt
 		}
 	}
 
-	// Use AuthorizationCookie, if present
 	if toa.Config.AuthorizationCookie != nil && toa.Config.AuthorizationCookie.Name != "" {
 		authCookie, err := req.Cookie(toa.Config.AuthorizationCookie.Name)
 
@@ -71,7 +69,6 @@ func (toa *Gatepost) getSessionForRequest(req *http.Request) (*session.SessionSt
 		}
 	}
 
-	// Use SessionCookie, if present
 	sessionTicket, err := readChunkedCookie(req, getSessionCookieName(toa.Config))
 	if err != nil {
 		return nil, false, nil, fmt.Errorf("unable to read session cookie: %s", strings.TrimPrefix(err.Error(), "http: "))
@@ -116,7 +113,6 @@ func validateSessionTicket(toa *Gatepost, sessionTicket string) (*session.Sessio
 
 	success, claims, err := toa.validateToken(session)
 
-	// Check if the session or IDP token expires soon
 	idpTokenExpiresSoon := false
 	if success {
 		idpTokenExpiresSoon = checkIdpTokenExpiresSoon(toa, session)
@@ -139,8 +135,7 @@ func validateSessionTicket(toa *Gatepost, sessionTicket string) (*session.Sessio
 				toa.logger.Log(logging.LevelDebug, "The auth provider didn't return a new RefreshToken. Still keeping the old one.")
 			}
 
-			// We had some problems with some providers which didn't return a new IdToken when renewing the tokens.
-			// Thats why i'am logging this case specifically here.
+			// Some providers do not return a new ID token on renewal, hence the log.
 			if newTokens.IdToken != "" {
 				session.IdToken = newTokens.IdToken
 			} else {
@@ -158,7 +153,6 @@ func validateSessionTicket(toa *Gatepost, sessionTicket string) (*session.Sessio
 				return nil, nil, session, err
 			}
 
-			// Update expirations
 			session.RefreshedAt = time.Now()
 			session.TokenExpiresIn = newTokens.ExpiresIn
 
@@ -172,8 +166,7 @@ func validateSessionTicket(toa *Gatepost, sessionTicket string) (*session.Sessio
 		return nil, nil, nil, err
 	}
 
-	// Refreshed on the accepted path too, so a session that is used without being renewed
-	// still makes progress against the idle bound once it is stored again.
+	// Counts towards the idle bound once the session is stored again.
 	session.LastUsedAt = time.Now().UTC()
 
 	return session, claims, nil, nil
@@ -229,8 +222,7 @@ func checkIdpTokenExpiresSoon(toa *Gatepost, session *session.SessionState) bool
 func (toa *Gatepost) validateToken(session *session.SessionState) (bool, map[string]interface{}, error) {
 	var token string
 
-	// Little bit hacky. In case the request contains a custom AuthorizationHeader or Cookie, only AccessToken is used.
-	// See getSessionForRequest-function.
+	// External Authorization header/cookie sessions only carry an access token.
 	if session.Id == "AuthorizationHeader" || session.Id == "AuthorizationCookie" {
 		token = session.AccessToken
 	} else {

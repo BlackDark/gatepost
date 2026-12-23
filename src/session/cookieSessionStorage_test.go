@@ -32,10 +32,7 @@ func randomStorageString(n int) string {
 	return string(b)
 }
 
-// TestStoreSession_RejectsOversizedTicket pins the fix for the silent truncation
-// regression: a ticket that does not fit the cookie budget used to be emitted
-// anyway (clamped to 32 chunks) and could never be decrypted again, which the
-// user sees as a permanent re-login loop with nothing in the log.
+// An oversized ticket was once clamped and emitted, causing a silent re-login loop.
 func TestStoreSession_RejectsOversizedTicket(t *testing.T) {
 	storage := CreateCookieSessionStorage()
 	cfg := storageTestConfig()
@@ -92,9 +89,6 @@ func TestStoreSession_AcceptsTicketUnderBudget(t *testing.T) {
 	}
 }
 
-// TestStoreSession_TryGetSession_RoundTrip is the assertion that would have
-// caught the original truncation bug: what goes in comes back out, field for
-// field, through the exact bytes that would be written to the cookie.
 func TestStoreSession_TryGetSession_RoundTrip(t *testing.T) {
 	storage := CreateCookieSessionStorage()
 	cfg := storageTestConfig()
@@ -144,12 +138,7 @@ func TestMaxTicketSizeMatchesChunkBudget(t *testing.T) {
 	}
 }
 
-// TestTryGetSession_LegacyTicketBackfillsAndPersistsStamp is the storage half of
-// the legacy-ticket fix. A ticket sealed before the lifetime bounds existed carries
-// no session_created_at, so TryGetSession backfills one - but the backfill is
-// in-memory only and reaches the browser when the ticket is re-sealed. Re-sealing
-// must persist the stamp rather than let it restart from zero, otherwise
-// maxSessionLifetimeSeconds never fires for a pre-upgrade session.
+// The CreatedAt backfilled for a legacy ticket must persist on re-seal.
 func TestTryGetSession_LegacyTicketBackfillsAndPersistsStamp(t *testing.T) {
 	storage := CreateCookieSessionStorage()
 	cfg := storageTestConfig()

@@ -49,6 +49,7 @@ If you are protecting many different subdomains that share parent domain (for ex
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
         # highlight-start
           callbackUri: "https://login.example.com/oidc/callback"
           sessionCookie:
@@ -76,6 +77,7 @@ http:
     oidc-auth:
       plugin:
         gatepost:
+          secret: "<your-random-32-character-secret>"
           logLevel: DEBUG
           provider:
             url: "${PROVIDER_URL}"
@@ -112,7 +114,7 @@ http:
 ```
 
 :::caution
-If you're sharing the session cookie (by providing `SessionCookie.Domain`) as shown above, authorization may not work as expected.
+If you're sharing the session cookie (by providing `sessionCookie.domain`) as shown above, authorization may not work as expected.
 Authorization is only checked when the session is being created.
 This means, if you have two different middlewares with different authorization rules but you're sharing the session cookie,
 you will also be logged in on the other application.

@@ -51,10 +51,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Log the routing table so an operator can confirm which Host maps to which
-	// client without guessing from a 403, and so a mis-keyed config shows up in
-	// the startup log rather than only at request time. Re-logged on every hot
-	// reload by doReload.
+	// Lets an operator check the Host -> client routing without guessing from a 403.
 	if startupCfg, err := parseMultiConfigFile(configPath); err == nil {
 		for _, c := range startupCfg.Clients {
 			fmt.Printf("gatepost-extauthz: client %q serving host(s) %v\n", c.ID, c.Hosts)
@@ -94,28 +91,11 @@ func main() {
 	}
 }
 
-// forwardedRequest rewrites req.Method/URL/RequestURI from the
-// X-Forwarded-Method/Proto/Host/Uri headers Traefik's forwardAuth (and
-// similar auth_request-style integrations) send describing the client's
-// original request, since the auth server itself is always called with a
-// fixed address/path.
-//
-// These headers are only honored when the request's peer address matches
-// one of trustedProxies. Without this check, anyone who can reach this
-// listener directly (misconfigured Service type, missing NetworkPolicy, a
-// compromised pod on the same network) could set X-Forwarded-Uri to an
-// arbitrary path - e.g. claiming to be /oidc/callback - and reach code paths
-// meant only for the real callback/login/logout routes. This mirrors the
-// exact vulnerability class fixed in oauth2-proxy's --trusted-proxy-ip
-// (CVE-2026-40575): unconditionally trusting client-suppliable
-// X-Forwarded-Uri when a "reverse proxy mode" is enabled.
-//
-// If trustedProxies is empty, X-Forwarded-* headers are never honored and
-// the request is always processed as its own literal request - safe by
-// default, but only correct when this service is not actually behind such
-// a gateway (e.g. direct testing, or an ext_authz caller that uses the real
-// request line/gRPC's structured attributes instead, like Envoy's HTTP and
-// gRPC ext_authz do).
+// forwardedRequest rewrites the request from the X-Forwarded-Method/Proto/Host/Uri
+// headers of Traefik forwardAuth and similar. They are honoured only from a
+// trusted peer: otherwise anyone reaching the listener could claim to be
+// /oidc/callback (same class as CVE-2026-40575 in oauth2-proxy). With no
+// trusted proxies the request is processed as received.
 func forwardedRequest(trustedProxies []*net.IPNet, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		if !peerIsTrusted(req.RemoteAddr, trustedProxies) {
@@ -137,10 +117,7 @@ func forwardedRequest(trustedProxies []*net.IPNet, next http.Handler) http.Handl
 			return
 		}
 
-		// Each proxy in a chain appends its own entry, so the value added by the
-		// closest - and only trusted - hop is the RIGHTMOST one. Taking the
-		// leftmost would let a client-supplied value win. A proxy that replaces
-		// rather than appends emits a single entry, where the two agree.
+		// Take the rightmost entry, appended by the closest (trusted) hop.
 		if host := lastForwardedValue(req.Header.Get("X-Forwarded-Host")); host != "" {
 			req.Host = host
 			parsedURI.Host = host
@@ -164,9 +141,7 @@ func forwardedRequest(trustedProxies []*net.IPNet, next http.Handler) http.Handl
 	})
 }
 
-// lastForwardedValue returns the rightmost entry of a possibly comma-separated
-// forwarded header value, trimmed of surrounding whitespace. It returns "" when
-// the value is empty or its rightmost entry is blank.
+// Rightmost entry of a comma-separated header, "" if blank.
 func lastForwardedValue(value string) string {
 	if index := strings.LastIndex(value, ","); index >= 0 {
 		value = value[index+1:]
@@ -175,9 +150,7 @@ func lastForwardedValue(value string) string {
 	return strings.TrimSpace(value)
 }
 
-// validForwardedProto keeps a forwarded scheme to the four values a gateway can
-// legitimately assert. Without this, an arbitrary string reaches url.URL.Scheme
-// and ends up in absolute URLs this service emits.
+// An arbitrary scheme would otherwise end up in absolute URLs we emit.
 func validForwardedProto(proto string) bool {
 	switch proto {
 	case "http", "https", "ws", "wss":
@@ -187,9 +160,6 @@ func validForwardedProto(proto string) bool {
 	}
 }
 
-// peerIsTrusted reports whether remoteAddr (an http.Request.RemoteAddr,
-// "host:port") falls inside any of trustedProxies. Always false when
-// trustedProxies is empty.
 func peerIsTrusted(remoteAddr string, trustedProxies []*net.IPNet) bool {
 	if len(trustedProxies) == 0 {
 		return false

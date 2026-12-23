@@ -2,7 +2,7 @@
 
 **Status:** Accepted  
 **Date:** 2026-07-19  
-**Related:** [ADR 0001](../0001-pkce-verifier-in-oidc-state/), `docs/tasks.md` Task 1
+**Related:** [ADR 0001](../0001-pkce-verifier-in-oidc-state/)
 
 ## Context
 

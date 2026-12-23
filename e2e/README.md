@@ -57,6 +57,8 @@ redirects, headers, authorization rules, external authentication, error pages, a
 
 ### `mock-oidc-tls` — the custom-CA trust path
 
+TLS is terminated by nginx in front of the mock (see `tests/mock-oidc-tls/nginx.conf`).
+
 Covers `provider.cABundle` and `provider.cABundleFile`: the option pair that lets the
 plugin trust an IdP whose certificate is signed by a CA that is in nobody's system trust
 store. Nine cases, T1–T9:
@@ -81,36 +83,12 @@ is an internal detail that is deliberately not pinned. The log line is determini
 The negative cases also poll the Traefik log with a bounded retry rather than sleeping,
 because the plugin logs asynchronously relative to the HTTP response.
 
-## Keycloak was removed, and why
+## Known limitations: what no test here proves
 
-The custom-CA path used to be covered by `tests/keycloak/`: a Keycloak container with a
-postgres sidecar, a realm import, and a two-level 4096-bit RSA CA chain. It was the
-slowest and most fragile thing in CI and was red on `main` for a long time — slow enough
-that its CI job was gated behind `workflow_dispatch`/`main` and gave **no pull-request
-signal at all** for the one feature only it covered.
+mock-oauth2-server is the only IdP and it is deliberately permissive, so a regression against a real provider can be invisible to CI:
 
-`mock-oidc-tls` covers the same code path against an IdP the repo already depends on, boots
-in ~3 seconds, and generates its certificates in ~0.15 s. So the coverage moved from
-"red, and only on main" to "gating every PR". The Keycloak suite, its Playwright project,
-its workflow job, its npm scripts and its `.dockerignore` entries are all gone.
+- It does not check `client_secret` or validate `redirect_uri`.
+- It silently accepts a **missing** PKCE verifier (only a wrong one is rejected), so a PKCE downgrade is not caught.
+- It emits no `sid` claim (front-channel logout keyed on `sid` is untested) and no `*_supported` discovery metadata.
 
-## Known limitation: what no test here proves
-
-Because mock-oauth2-server is now the only IdP in `e2e/`, and because it is deliberately
-permissive, there are places where a real-provider regression would be **invisible to CI**.
-This is a known and accepted limitation of the current suite, **not** a guarantee that the
-behaviours work:
-
-- **A provider that rejects a bad `client_secret`.** mock-oauth2-server does not check
-  `client_secret` at all, so nothing in e2e proves the plugin sends the configured secret
-  correctly or that a wrong one is rejected.
-- **A provider that requires a PKCE verifier.** A _missing_ verifier is silently accepted
-  by the mock; only a _wrong_ one is rejected. There is a positive PKCE test in the
-  `mock-oidc` project that proves the plugin's S256 round trip works against a real OIDC
-  implementation — but it does **not** prove a provider would reject a PKCE downgrade.
-- **A provider that validates `redirect_uri`,** emits a `sid` claim for front-channel
-  logout, or publishes `*_supported` discovery metadata. The mock does none of these.
-
-Treating green CI as "the plugin works against a standards-compliant identity provider"
-would be a misreading of what is measured. `docs/e2e-test-design.md` (Phase 3) carries the
-same list with the reasoning and the source citations.
+Not covered end-to-end at all (unit tests only): `maxSessionLifetimeSeconds`, `sessionIdleTimeoutSeconds`, `trustedProxies`, `authorizationParamsOverridable`, `sessionStorageType`, `provider.revokeTokensOnLogout`, `provider.maxAuthAgeSeconds`, `provider.oidcTimeoutSeconds`. All can be tested against the plain-HTTP `mock-oidc` project.

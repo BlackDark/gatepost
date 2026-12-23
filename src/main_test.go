@@ -65,10 +65,6 @@ func TestTemplate_mapToJsonArray(t *testing.T) {
 	}
 }
 
-// -----------------------------------------------------------------------------
-// item 4: route matching on the decoded path, with a segment boundary
-// -----------------------------------------------------------------------------
-
 func TestPathMatchesRoute_SegmentBoundary(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -149,10 +145,6 @@ func newRouteDispatchTestAuth(t *testing.T) *Gatepost {
 	toa.httpClient = http.DefaultClient
 	return toa
 }
-
-// -----------------------------------------------------------------------------
-// item 1 + 2 + 8b + 10: the callback
-// -----------------------------------------------------------------------------
 
 type callbackHarness struct {
 	toa        *Gatepost
@@ -256,8 +248,7 @@ func (h *callbackHarness) do(t *testing.T, state *oidc.OidcState) *httptest.Resp
 	return rw
 }
 
-// TestHandleCallback_InactiveIntrospectionTokenIs401 is item 1: the active flag
-// used to be discarded, so a revoked token still produced an authorized session.
+// A revoked (inactive) token must not produce a session.
 func TestHandleCallback_InactiveIntrospectionTokenIs401(t *testing.T) {
 	h := newCallbackHarness(t, "Introspection")
 	defer h.server.Close()
@@ -288,9 +279,7 @@ func TestHandleCallback_ActiveIntrospectionTokenStillWorks(t *testing.T) {
 	}
 }
 
-// TestHandleCallback_BogusVerificationTokenIsClean500 is item 2: the default
-// branch used to dereference a nil error and then fall through to write a second
-// status.
+// A bogus verification_token must yield exactly one error status.
 func TestHandleCallback_BogusVerificationTokenIsClean500(t *testing.T) {
 	h := newCallbackHarness(t, "Bogus")
 	defer h.server.Close()
@@ -305,17 +294,12 @@ func TestHandleCallback_BogusVerificationTokenIsClean500(t *testing.T) {
 	}
 }
 
-// TestHandleCallback_ExpiredStateIsCleanClientError is item 10: a login slower
-// than the state lifetime must be a clean "start again", not an opaque 500.
+// A login slower than the state lifetime is a client error, not a 500.
 func TestHandleCallback_ExpiredStateIsCleanClientError(t *testing.T) {
 	h := newCallbackHarness(t, "Introspection")
 	defer h.server.Close()
 
-	// Seal, then re-seal the JSON by hand with an expiry in the past. SealState
-	// stamps the times itself, so the expired state is built by sealing and then
-	// re-encrypting an aged copy.
-	// Build the aged state directly: UnsealState only ever sees a
-	// base64url-wrapped ciphertext, so seal + age + reseal is done by hand.
+	// SealState stamps the times itself, so seal, age and re-encrypt by hand.
 	aged := fmt.Sprintf(`{"action":"Login","redirect_url":"https://app.example.com/","csrf":"%s","nonce":"","typ":"oidc-state","issued_at":%q,"expires":%q}`,
 		"csrf-test-value-0123456789abcdef",
 		time.Now().Add(-11*time.Minute).Format(time.RFC3339Nano),
@@ -340,18 +324,9 @@ func TestHandleCallback_ExpiredStateIsCleanClientError(t *testing.T) {
 	}
 }
 
-// TestHandleCallback_StaleAuthTimeFailsClosed is item 8b: a step-up CHALLENGE must
-// come back from an authentication that is actually fresh when
-// provider.max_auth_age_seconds is configured, and must fail closed (no session)
-// when auth_time is stale or absent.
-//
-// The isChallenge dimension is load-bearing. max_age is only ever SENT to the IdP on
-// a challenge request (authParamsForChallenge), so requiring a fresh auth_time on a
-// plain login is unsatisfiable by construction - and with verification_token:
-// Introspection the claims carry no auth_time at all, so enforcing it there locked
-// every user out of every route once the option was switched on. The original version
-// of this test asserted that lockout as correct behaviour; its premise was wrong and
-// the plain-login rows below now pin the fixed contract instead.
+// A step-up challenge with stale or absent auth_time fails closed. A plain login
+// does not require it: max_age is only sent on challenges, and introspection
+// claims carry no auth_time.
 func TestHandleCallback_StaleAuthTimeFailsClosed(t *testing.T) {
 	cases := []struct {
 		name           string
@@ -437,10 +412,6 @@ func TestHandleCallback_StaleAuthTimeFailsClosed(t *testing.T) {
 	}
 }
 
-// -----------------------------------------------------------------------------
-// item 3: front-channel logout needs sid or id_token_hint
-// -----------------------------------------------------------------------------
-
 func newFrontchannelTestAuth(t *testing.T) *Gatepost {
 	t.Helper()
 	toa := newAuthBehaviorTestAuth(t)
@@ -524,10 +495,6 @@ func TestHandleFrontchannelLogout_RequiresSidOrIdTokenHint(t *testing.T) {
 	}
 }
 
-// -----------------------------------------------------------------------------
-// item 5: client identity headers never reach the backend
-// -----------------------------------------------------------------------------
-
 func TestForwardToUpstream_StripsInjectedIdentityHeaders(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -578,13 +545,8 @@ func TestForwardToUpstream_StripsInjectedIdentityHeaders(t *testing.T) {
 	}
 }
 
-// TestForwardToUpstream_NoTemplatedHeadersWithoutClaims pins the regression:
-// every path that reaches forwardToUpstream has no claims, and text/template
-// renders a nil-map field access as the literal string "<no value>". Setting
-// the header with that value is WORSE than leaving it unset: a backend that
-// treats the PRESENCE of an identity header as proof of authentication accepts an
-// unauthenticated caller. So on these paths no configured header may be set at
-// all, while the spoofable client-supplied ones must still be stripped.
+// Claims-less paths must set no configured header: templates would render
+// "<no value>", which a presence-checking backend accepts as authentication.
 func TestForwardToUpstream_NoTemplatedHeadersWithoutClaims(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -747,15 +709,7 @@ func newForwardPathTestAuth(t *testing.T) (*Gatepost, func()) {
 	return toa, server.Close
 }
 
-// TestForwardToUpstream_OrderSanitizeThenAttach pins the ordering the
-// authenticated path relies on: sanitize first, attach second. With the reverse
-// order the delete would wipe the header attachHeaders just set, or an
-// attacker-supplied value would survive.
-// TestForwardToUpstream_OrderSanitizeThenAttach pins the ordering the
-// authenticated path relies on: sanitize first, attach second. With the reverse
-// order the delete would wipe the header attachHeaders just set, or an
-// attacker-supplied value would survive. The authenticated path does this in
-// ServeHTTP; forwardToUpstream only sanitizes, because it has no claims to attach.
+// Sanitize must run before attach, or it would delete the header just set.
 func TestForwardToUpstream_OrderSanitizeThenAttach(t *testing.T) {
 	toa := newIdentityHeaderTestAuth(t)
 	toa.Config.Headers = []config.HeaderConfig{
@@ -799,10 +753,6 @@ func newIdentityHeaderTestAuth(t *testing.T) *Gatepost {
 	toa.httpClient = http.DefaultClient
 	return toa
 }
-
-// -----------------------------------------------------------------------------
-// item 6: X-Forwarded-* only from a trusted peer
-// -----------------------------------------------------------------------------
 
 func TestRedirectUriHonoursForwardedHeadersOnlyFromTrustedPeer(t *testing.T) {
 	cases := []struct {
@@ -950,10 +900,6 @@ func TestRedirectUriHonoursForwardedHeadersOnlyFromTrustedPeer(t *testing.T) {
 	}
 }
 
-// -----------------------------------------------------------------------------
-// item 11: a public route must not depend on the IdP being reachable
-// -----------------------------------------------------------------------------
-
 func TestServeHTTP_PublicRouteSurvivesDiscoveryFailure(t *testing.T) {
 	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -1032,10 +978,6 @@ func TestServeHTTP_ProtectedRouteStillRequiresDiscovery(t *testing.T) {
 	}
 }
 
-// -----------------------------------------------------------------------------
-// item 12: the idle bound has to be made durable
-// -----------------------------------------------------------------------------
-
 func TestSessionIdleRefreshDue(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -1084,10 +1026,6 @@ func TestSessionIdleRefreshDue(t *testing.T) {
 	}
 }
 
-// -----------------------------------------------------------------------------
-// item 14: no internal detail in client-visible errors
-// -----------------------------------------------------------------------------
-
 func TestServeHTTP_ErrorBodiesDoNotLeakInternalDetail(t *testing.T) {
 	secretIDPURL := "https://idp.internal.example.com/realms/tenant/protocol/openid-connect"
 
@@ -1129,10 +1067,6 @@ func TestServeHTTP_ErrorBodiesDoNotLeakInternalDetail(t *testing.T) {
 		t.Fatalf("client-visible error body is longer than a generic message: %q", rw.Body.String())
 	}
 }
-
-// -----------------------------------------------------------------------------
-// item 17: only allowlisted authorizationParams may be overridden per request
-// -----------------------------------------------------------------------------
 
 func TestAuthorizationParamsOverrideAllowlist(t *testing.T) {
 	cases := []struct {
@@ -1201,8 +1135,7 @@ func TestAuthorizationParamsOverrideAllowlist(t *testing.T) {
 	}
 }
 
-// TestAuthorizationParams_ReservedKeysSkipped is item 16: reserved keys are
-// silently skipped at runtime (src.New already rejects them at startup).
+// Reserved keys are skipped at runtime too.
 func TestAuthorizationParams_ReservedKeysSkipped(t *testing.T) {
 	toa := newAuthBehaviorTestAuth(t)
 	toa.Config.LoginUri = "/login"
@@ -1238,10 +1171,6 @@ func TestAuthorizationParams_ReservedKeysSkipped(t *testing.T) {
 		t.Fatalf("acr_values=%q", got)
 	}
 }
-
-// -----------------------------------------------------------------------------
-// item 8a: step-up parameters reach the authorization request
-// -----------------------------------------------------------------------------
 
 func TestRedirectToProvider_ChallengeSendsMaxAge(t *testing.T) {
 	cases := []struct {
@@ -1294,10 +1223,6 @@ func TestDoubleRedirectToProvider_ChallengeSendsMaxAge(t *testing.T) {
 		t.Fatalf("max_age=%q want 600", got)
 	}
 }
-
-// -----------------------------------------------------------------------------
-// item 13: discovery publication is race-free
-// -----------------------------------------------------------------------------
 
 func TestServeHTTP_ConcurrentFirstRequestsAreRaceFree(t *testing.T) {
 	var discoveryCalls int
@@ -1374,10 +1299,6 @@ func TestServeHTTP_ConcurrentFirstRequestsAreRaceFree(t *testing.T) {
 	}
 }
 
-// -----------------------------------------------------------------------------
-// item 9: revocation is wired into logout and never blocks it
-// -----------------------------------------------------------------------------
-
 func TestHandleLogout_RevokesRefreshTokenAndSurvivesFailure(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -1433,13 +1354,6 @@ func TestHandleLogout_RevokesRefreshTokenAndSurvivesFailure(t *testing.T) {
 	}
 }
 
-// -----------------------------------------------------------------------------
-// item 7 + N1: header templates are compiled once, at config time, never lazily
-// on a request. Compiling them lazily mutated the shared Config element from every
-// concurrent first request, which is a data race on the *template.Template pointer
-// and inside text/template itself.
-// -----------------------------------------------------------------------------
-
 func TestAttachHeaders_DoesNotMutateSharedConfig(t *testing.T) {
 	toa := newAuthBehaviorTestAuth(t)
 	toa.Config.Headers = []config.HeaderConfig{
@@ -1469,9 +1383,7 @@ func TestAttachHeaders_DoesNotMutateSharedConfig(t *testing.T) {
 	}
 }
 
-// TestAttachHeaders_ConcurrentDoesNotRace is the regression guard for the data race
-// the request-time template cache introduced. Run under -race it fails loudly if
-// attachHeaders ever mutates shared state again.
+// Run with -race: attachHeaders must not mutate shared state.
 func TestAttachHeaders_ConcurrentDoesNotRace(t *testing.T) {
 	toa := newAuthBehaviorTestAuth(t)
 	toa.Config.Headers = []config.HeaderConfig{
@@ -1541,10 +1453,6 @@ func TestPeerIP(t *testing.T) {
 	}
 }
 
-// -----------------------------------------------------------------------------
-// FIX 3: a session that could not be sealed must stop the request
-// -----------------------------------------------------------------------------
-
 // countingResponseWriter records every WriteHeader call, so a test can prove the
 // 500 was written exactly once and nothing was appended to the committed response.
 type countingResponseWriter struct {
@@ -1602,16 +1510,11 @@ func (c *countingSessionStorage) TryGetSession(*logging.Logger, *config.Config, 
 	return &copied, nil
 }
 
-// TestServeHTTP_UnpersistableSessionIsNotForwarded is FIX 3: StoreSession used to
-// write a 500 and the caller carried on to the backend anyway - a superfluous
-// WriteHeader on a committed response, a truncated body spliced onto it, and a
-// request served for a session the plugin had just declared unpersistable.
+// A failed StoreSession must stop the request before it reaches the backend.
 func TestServeHTTP_UnpersistableSessionIsNotForwarded(t *testing.T) {
 	cases := []struct {
 		name string
-		// idle / lifetime select which re-store trigger reaches
-		// storeSessionAndAttachCookie: the idle-bound refresh, the FIX 4 lifetime
-		// stamp, or neither (which must not reach the store at all).
+		// idle / lifetime select which re-store trigger reaches storeSessionAndAttachCookie.
 		idle     int
 		lifetime int
 		storeErr error
@@ -1685,9 +1588,7 @@ func TestServeHTTP_UnpersistableSessionIsNotForwarded(t *testing.T) {
 	}
 }
 
-// TestEstablishSession_StoreFailureIsClean500 is the other half of FIX 3: the
-// callback path used to write a 500 and then fall through to http.Redirect, which
-// appends a second status and a Location header to a committed response.
+// The callback path must not redirect after a failed store.
 func TestEstablishSession_StoreFailureIsClean500(t *testing.T) {
 	h := newCallbackHarness(t, "Introspection")
 	defer h.server.Close()
@@ -1715,10 +1616,6 @@ func TestEstablishSession_StoreFailureIsClean500(t *testing.T) {
 		}
 	}
 }
-
-// -----------------------------------------------------------------------------
-// FIX 4: a legacy ticket has to get a durable CreatedAt
-// -----------------------------------------------------------------------------
 
 // TestSessionLifetimeStampDue pins the re-store trigger for a ticket that predates
 // the lifetime bounds. Without it, the CreatedAt that TryGetSession backfills is
@@ -1757,10 +1654,8 @@ func TestSessionLifetimeStampDue(t *testing.T) {
 	}
 }
 
-// TestLegacyTicket_GetsDurableCreatedAt is FIX 4 end to end: a purpose-less
-// (pre-upgrade) ticket carrying no session_created_at is read repeatedly with no
-// renewal, and the stamp has to end up persisted in the cookie and keep ageing
-// rather than restarting from zero on every request.
+// A pre-upgrade ticket read without renewal must get a persisted CreatedAt that
+// keeps ageing instead of restarting on every request.
 func TestLegacyTicket_GetsDurableCreatedAt(t *testing.T) {
 	storage := session.CreateCookieSessionStorage()
 	cfg := &config.Config{Secret: "0123456789abcdef0123456789abcdef", CookieNamePrefix: "Gatepost"}
@@ -1802,7 +1697,6 @@ func TestLegacyTicket_GetsDurableCreatedAt(t *testing.T) {
 			t.Fatalf("request %d: the legacy ticket was not backfilled", request)
 		}
 
-		// The middleware's own decision, so the two halves of the fix cannot drift.
 		if toa.sessionStoreDue(state.Id, false) {
 			stored, err := storage.StoreSession(logger, cfg, state.Id, state)
 			if err != nil {

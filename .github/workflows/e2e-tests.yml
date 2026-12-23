@@ -29,18 +29,11 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
-      # Note: You cannot connect from the "Warp" terminal for whatever reason.
-      # - name: Setup tmate session
-      #   uses: mxschmitt/action-tmate@v3
-      #   with:
-      #     detached: true
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          # Pinned: `latest` silently moves under us, and a bun minor bump can
-          # change lint output and Playwright behaviour between two runs of the
-          # same commit. 1.4.2 is the bun release this repo is developed against.
+          # Pinned: a bun bump can change lint output and Playwright behaviour.
           bun-version: 1.4.5
 
       - name: Install dependencies
@@ -92,15 +85,7 @@ jobs:
           path: ./e2e/playwright-report/
           retention-days: 30
 
-  # Custom-CA trust for the plugin's server-to-server TLS client to the IdP
-  # (provider.cABundle / cABundleFile). This replaces the keycloak job that used
-  # to cover it: that stack needed a postgres sidecar, a realm import and a
-  # two-level 4096-bit CA chain, took minutes to boot, was red on main for a
-  # long time, and was gated behind workflow_dispatch/main so it gave no PR
-  # signal. The TLS mock-oauth2-server variant boots in ~3s and covers the same
-  # code path, so it can run on every pull request - which is what this coverage
-  # actually needed. 20 minutes is generous for a ~1s cert generation plus a
-  # 9-test file against one container stack.
+  # Custom-CA trust for the plugin's TLS client to the IdP (cABundle / cABundleFile).
   test-tls:
     name: E2E tests (TLS)
     timeout-minutes: 20
@@ -121,16 +106,13 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          # Pinned: `latest` silently moves under us, and a bun minor bump can
-          # change lint output and Playwright behaviour between two runs of the
-          # same commit. 1.4.2 is the bun release this repo is developed against.
+          # Pinned: a bun bump can change lint output and Playwright behaviour.
           bun-version: 1.4.5
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # Generates the throwaway CA the custom-CA trust tests need and pulls the
-      # mock-oauth2-server image; not the mock-oidc `prepare` script.
+      # Generates the throwaway CA and pulls the mock image.
       - name: Prepare tests
         run: bun run prepare:tls
 
@@ -171,11 +153,7 @@ jobs:
           emit "=== error headlines ==="
           grep -E 'Error:|Timed out|expect\(|received:|Expected' /tmp/pw.log | head -25 | while IFS= read -r l; do emit "$l"; done
 
-      # The spec's afterEach dumps traefik + mock logs, but afterEach does NOT
-      # run when beforeAll itself fails (compose never came up) - which is
-      # exactly the failure this job is most likely to hit. This step covers that
-      # gap so a future red run is diagnosable from the log alone, without admin
-      # access to job logs.
+      # The spec's afterEach does not run when beforeAll fails (compose never came up).
       - name: Dump compose state on failure
         if: ${{ failure() && steps.playwright.outcome == 'failure' }}
         run: |

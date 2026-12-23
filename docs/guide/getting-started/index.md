@@ -16,14 +16,14 @@ experimental:
   plugins:
     gatepost:
       moduleName: "github.com/BlackDark/gatepost"
-      version: "v0.20.1"
+      version: "v0.1.7"
 ```
 
 ## Configure Middleware
 
 :::caution
-It is highly recommended to change the default encryption-secret by providing your own 32-character secret using the `secret`-option.
-You can generate a random one here: https://it-tools.tech/token-generator?length=32
+You must set `secret` to your own random string of 32 ASCII characters: the plugin refuses to start with the built-in default.
+You can generate one here: https://it-tools.tech/token-generator?length=32
 :::
 
 <Tabs>
@@ -44,12 +44,12 @@ http:
     oidc-auth:
       plugin:
         gatepost:
-          secret: "MLFs4TT99kOOq8h3UAVRtYoCTDYXiRcZ" # Please change this secret for your setup
+          secret: "<your-random-32-character-secret>"
           provider:
             url: "https://<YourIdentityProviderUrl>"
             clientId: "<YourClientId>"
             clientSecret: "<YourClientSecret>"
-            #usePkce: true # Or use PKCE if your Provider supports this
+            #usePkce: false # PKCE is on by default
           scopes: ["openid", "profile", "email"]
     # highlight-end
 
@@ -75,7 +75,7 @@ metadata:
   namespace: traefik
 type: Opaque
 stringData:
-  pluginSecret: "MLFs4TT99kOOq8h3UAVRtYoCTDYXiRcZ"
+  pluginSecret: "<your-random-32-character-secret>"
   providerClientSecret: "<YourClientSecret>"
 ---
 apiVersion: traefik.io/v1alpha1

@@ -52,10 +52,8 @@ func (storage *CookieSessionStorage) StoreSession(logger *logging.Logger, config
 func (storage *CookieSessionStorage) TryGetSession(logger *logging.Logger, config *config.Config, sessionTicket string) (*SessionState, error) {
 	plainSessionTicket, err := utils.DecryptWithPurpose(sessionTicket, config.Secret, utils.PurposeSession)
 	if err != nil {
-		// Narrow upgrade path: purpose binding invalidates every session cookie sealed
-		// before this change. Accept a legacy ticket here, and only here, so a rolling
-		// upgrade does not log every user out at once. The ticket is re-sealed with the
-		// session purpose on the next store.
+		// Legacy fallback for cookies sealed before purpose binding, so a rolling upgrade
+		// does not log everyone out. Re-sealed with the session purpose on next store.
 		legacyPlain, legacyErr := utils.Decrypt(sessionTicket, config.Secret)
 		if legacyErr != nil {
 			logger.Log(logging.LevelError, "Failed to decrypt session ticket: %v", err.Error())
@@ -72,15 +70,8 @@ func (storage *CookieSessionStorage) TryGetSession(logger *logging.Logger, confi
 	}
 
 	if state.CreatedAt.IsZero() {
-		// Sealed before the lifetime bounds existed. Backfill rather than reject:
-		// dropping every live cookie on upgrade would be a self-inflicted outage.
-		//
-		// The backfill is in-memory only - it reaches the browser when the ticket is
-		// next re-sealed. The middleware makes that happen on the first authenticated
-		// request (sessionLifetimeStampDue in src/main.go), so maxSessionLifetimeSeconds
-		// starts bounding this session immediately instead of only after the first
-		// renewal. The two halves have to stay together: without that re-store the
-		// stamp is discarded at the end of every request and the bound never fires.
+		// Backfill for tickets sealed before the lifetime bounds. In-memory only: it
+		// relies on sessionLifetimeStampDue (src/main.go) to re-store the ticket.
 		state.CreatedAt = state.LastUsedAt
 		if state.CreatedAt.IsZero() {
 			state.CreatedAt = time.Now().UTC()

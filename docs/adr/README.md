@@ -41,3 +41,12 @@ Good, bad, and follow-ups.
 | [0003](0003-login-csrf-binding/) | Login CSRF cookie binding | Accepted |
 | [0004](0004-oidc-nonce/) | OIDC nonce for ID tokens | Accepted |
 | [0005](0005-standalone-ext-authz-service/) | Standalone ext_authz service (`cmd/gatepost-extauthz`) | Accepted |
+| [0006](0006-no-backchannel-logout.md) | No back-channel logout | Accepted |
+
+## Rejected or deferred
+
+| Item | Reason |
+|------|--------|
+| Redis / in-memory sessions (upstream #87, #262) | Replicas would need a shared store; sessions stay in cookies. |
+| PAR / DPoP / JAR | Overkill for a middleware. |
+| `expires_in`-only token validation (upstream #195) | Deferred; `ExpiresIn` already drives the renewal threshold. |

@@ -148,12 +148,8 @@ clients:
 	}
 }
 
-// Finding 7: this test used to DECLARE `secret: ${file:WILL_EXPAND_SAME}` in the YAML and then
-// hand a stub factory that overwrote c.Secret by hand, so no file was ever written and no
-// expansion ever happened: it would still have passed if src.New stopped expanding
-// ${file:...} entirely. It now writes two REAL temp files with identical 32-byte contents and
-// runs the REAL expansion through src.New (not a stub that assigns the field), so it can
-// actually fail for the regression it names.
+// Uses two real secret files and the real src.New expansion, so it fails if
+// ${file:...} expansion stops happening.
 func TestBuildHostMap_RejectsDuplicateSecretAfterExpand(t *testing.T) {
 	dir := t.TempDir()
 	const expanded = "0123456789abcdef0123456789abcdef"
@@ -226,9 +222,7 @@ func idpURL(t *testing.T) string {
 	return srv.URL
 }
 
-// Finding 1b: the "bad reload keeps the previous map" promise must hold even when the reload
-// PANICS rather than returning an error - doReload runs on a timer goroutine where an
-// unrecovered panic takes the entire process (and therefore every tenant) down.
+// "Bad reload keeps the previous map" must hold for a panic too.
 func TestDoReload_RecoversPanicAndKeepsPreviousMap(t *testing.T) {
 	path := writeYAML(t, `
 clients:

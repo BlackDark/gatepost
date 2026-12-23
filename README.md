@@ -32,7 +32,7 @@ experimental:
   plugins:
     gatepost:
       moduleName: github.com/BlackDark/gatepost
-      version: v0.1.3
+      version: v0.1.7
 ```
 
 Then attach `plugin.gatepost` in your dynamic config — see the [getting started guide](docs/guide/getting-started/index.md) and [configuration reference](docs/guide/getting-started/middleware-configuration.md).
