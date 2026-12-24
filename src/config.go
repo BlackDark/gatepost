@@ -251,10 +251,7 @@ func New(uctx context.Context, next http.Handler, cfg *config.Config, name strin
 		}
 	}
 
-	if cfg.Provider.OidcTimeoutSeconds < 0 {
-		cfg.Provider.OidcTimeoutSeconds = 30
-	}
-	if cfg.Provider.OidcTimeoutSeconds == 0 {
+	if cfg.Provider.OidcTimeoutSeconds <= 0 {
 		cfg.Provider.OidcTimeoutSeconds = 30
 	}
 

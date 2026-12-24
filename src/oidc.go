@@ -148,10 +148,6 @@ func exchangeAuthCode(oidcAuth *Gatepost, req *http.Request, authCode string, co
 	ctx, cancel := oidcAuth.oidcContext()
 	defer cancel()
 
-	return exchangeAuthCodeContext(ctx, oidcAuth, req, authCode, codeVerifierEnc)
-}
-
-func exchangeAuthCodeContext(ctx context.Context, oidcAuth *Gatepost, req *http.Request, authCode string, codeVerifierEnc string) (*oidc.OidcTokenResponse, error) {
 	redirectUrl := oidcAuth.GetAbsoluteCallbackURL(req).String()
 
 	urlValues := url.Values{
@@ -197,10 +193,6 @@ func (toa *Gatepost) renewToken(refreshToken string) (*oidc.OidcTokenResponse, e
 	ctx, cancel := toa.oidcContext()
 	defer cancel()
 
-	return toa.renewTokenContext(ctx, refreshToken)
-}
-
-func (toa *Gatepost) renewTokenContext(ctx context.Context, refreshToken string) (*oidc.OidcTokenResponse, error) {
 	urlValues := url.Values{
 		"grant_type":    {"refresh_token"},
 		"client_id":     {toa.Config.Provider.ClientId},
@@ -320,10 +312,6 @@ func (toa *Gatepost) validateTokenLocally(tokenString string, expectedNonce stri
 	ctx, cancel := toa.oidcContext()
 	defer cancel()
 
-	return toa.validateTokenLocallyContext(ctx, tokenString, expectedNonce)
-}
-
-func (toa *Gatepost) validateTokenLocallyContext(ctx context.Context, tokenString string, expectedNonce string) (bool, map[string]interface{}, error) {
 	leeway := time.Duration(toa.Config.Provider.TokenClockSkewSeconds) * time.Second
 
 	options := []jwt.ParserOption{
@@ -371,21 +359,17 @@ func isTokenExpiredError(err error) bool {
 	return strings.Contains(err.Error(), jwt.ErrTokenExpired.Error())
 }
 
-func (toa *Gatepost) introspectToken(token string) (bool, map[string]interface{}, error) {
-	ctx, cancel := toa.oidcContext()
-	defer cancel()
-
-	return toa.introspectTokenContext(ctx, token)
-}
-
-// introspectTokenContext asks the IDP whether a token is still active.
+// introspectToken asks the IDP whether a token is still active.
 //
 // CALLERS MUST HONOUR THE RETURNED BOOL. It is false only when the IDP positively
 // reports {"active": false}; every other failure (transport error, non-200,
 // undecodable body, missing/non-boolean "active") returns false AND a non-nil
 // error. Never treat a nil error with a false bool as "active", and never ignore
 // the error and use the claims.
-func (toa *Gatepost) introspectTokenContext(ctx context.Context, token string) (bool, map[string]interface{}, error) {
+func (toa *Gatepost) introspectToken(token string) (bool, map[string]interface{}, error) {
+	ctx, cancel := toa.oidcContext()
+	defer cancel()
+
 	if toa.DiscoveryDocument == nil || toa.DiscoveryDocument.IntrospectionEndpoint == "" {
 		return false, nil, errors.New("introspection_endpoint is not set")
 	}
@@ -564,10 +548,6 @@ func (toa *Gatepost) getUserInfo(accessToken string, idTokenSubject string) (map
 	ctx, cancel := toa.oidcContext()
 	defer cancel()
 
-	return toa.getUserInfoContext(ctx, accessToken, idTokenSubject)
-}
-
-func (toa *Gatepost) getUserInfoContext(ctx context.Context, accessToken string, idTokenSubject string) (map[string]interface{}, error) {
 	if toa.DiscoveryDocument == nil || toa.DiscoveryDocument.UserinfoEndpoint == "" {
 		return nil, errors.New("userinfo_endpoint is not set")
 	}

@@ -82,20 +82,17 @@ func readChunkedCookie(req *http.Request, cookieName string) (string, error) {
 		return cookie.Value, nil
 	}
 
-	value := ""
-
-	var valueSb58 strings.Builder
+	var value strings.Builder
 	for i := 0; i < chunkCount; i++ {
 		cookie, err := req.Cookie(fmt.Sprintf("%s.%d", cookieName, i+1))
 		if err != nil {
 			return "", err
 		}
 
-		valueSb58.WriteString(cookie.Value)
+		value.WriteString(cookie.Value)
 	}
-	value += valueSb58.String()
 
-	return value, nil
+	return value.String(), nil
 }
 
 func getChunkedCookieCount(req *http.Request, cookieName string) (int, error) {

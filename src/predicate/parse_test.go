@@ -1220,7 +1220,7 @@ func TestEvaluateSelectorOrdering(t *testing.T) {
 				t.Fatalf("ParseExpr(%q) did not produce a SelectorExpr", tt.source)
 			}
 
-			got, err := evaluateSelector(sel, []string{})
+			got, err := evaluateSelector(sel)
 			if err != nil {
 				t.Fatalf("evaluateSelector(%q) returned an error: %v", tt.source, err)
 			}
@@ -1249,7 +1249,7 @@ func TestEvaluateSelectorRejectsNonIdentBase(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := evaluateSelector(tt.expr.(*ast.SelectorExpr), []string{})
+			got, err := evaluateSelector(tt.expr.(*ast.SelectorExpr))
 			if err == nil {
 				t.Fatalf("evaluateSelector unexpectedly succeeded and returned %v", got)
 			}
@@ -1257,22 +1257,6 @@ func TestEvaluateSelectorRejectsNonIdentBase(t *testing.T) {
 				t.Errorf("error = %q, want it to mention an unsupported selector type", err.Error())
 			}
 		})
-	}
-}
-
-// TestEvaluateSelectorPreservesInheritedFields checks the recursion appends the
-// inherited prefix after the selector's own fields. Every reachable caller
-// passes an empty prefix, so this pins the contract only.
-func TestEvaluateSelectorPreservesInheritedFields(t *testing.T) {
-	sel := &ast.SelectorExpr{X: ast.NewIdent("a"), Sel: ast.NewIdent("b")}
-
-	got, err := evaluateSelector(sel, []string{"prefix"})
-	if err != nil {
-		t.Fatalf("evaluateSelector returned an error: %v", err)
-	}
-	want := []string{"a", "b", "prefix"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("evaluateSelector = %v, want %v", got, want)
 	}
 }
 

@@ -579,7 +579,7 @@ func (toa *Gatepost) sessionIdleRefreshDue(sessionId string) bool {
 		idle = toa.Config.SessionIdleTimeoutSeconds
 	}
 
-	if idle <= 0 || sessionId == "" {
+	if idle <= 0 {
 		return false
 	}
 
@@ -1451,7 +1451,6 @@ func (toa *Gatepost) isOverridableParam(key string) bool {
 // urlValues, letting an incoming request override a key only when that key is
 // listed in authorization_params_overridable.
 func (toa *Gatepost) applyAuthorizationParamOverrides(urlValues url.Values, req *http.Request) {
-	set := urlValues.Set
 	for key, value := range toa.Config.AuthorizationParams {
 		// src.New rejects reserved keys at startup. Skipping them here is
 		// defence in depth for a config that bypasses New.
@@ -1468,14 +1467,14 @@ func (toa *Gatepost) applyAuthorizationParamOverrides(urlValues url.Values, req 
 			}
 		}
 
-		set(key, value)
+		urlValues.Set(key, value)
 	}
 
 	// prompt is only honoured per-request when explicitly allowlisted, because
 	// ?prompt=none satisfies a login without any user interaction.
 	if toa.isOverridableParam("prompt") {
 		if prompt := req.URL.Query().Get("prompt"); prompt != "" {
-			set("prompt", prompt)
+			urlValues.Set("prompt", prompt)
 		}
 	}
 }
