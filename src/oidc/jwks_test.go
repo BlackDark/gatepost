@@ -200,7 +200,7 @@ func TestLoadKeysHonoursNon200(t *testing.T) {
 
 	h := &JwksHandler{Url: server.URL}
 
-	err := h.loadKeys(server.Client())
+	err := h.loadKeysContext(context.Background(), server.Client())
 	if err == nil {
 		t.Fatal("expected an error for a 500 response")
 	}
@@ -223,7 +223,7 @@ func TestLoadKeysErrorExcerptIsBounded(t *testing.T) {
 
 	h := &JwksHandler{Url: server.URL}
 
-	err := h.loadKeys(server.Client())
+	err := h.loadKeysContext(context.Background(), server.Client())
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -243,7 +243,7 @@ func TestLoadKeysRejectsMalformedBody(t *testing.T) {
 
 	h := &JwksHandler{Url: server.URL}
 
-	if err := h.loadKeys(server.Client()); err == nil {
+	if err := h.loadKeysContext(context.Background(), server.Client()); err == nil {
 		t.Fatal("expected an error for a malformed body")
 	}
 	if h.hasKeys() {
@@ -307,7 +307,7 @@ func TestUnsupportedEcCurveDoesNotPanicThroughLoadKeys(t *testing.T) {
 		}
 	}()
 
-	if err := h.loadKeys(server.Client()); err == nil {
+	if err := h.loadKeysContext(context.Background(), server.Client()); err == nil {
 		t.Fatal("expected an error for a JWKS with no usable keys")
 	}
 
@@ -340,7 +340,7 @@ func TestEnsureLoadedServesCacheOnReloadFailure(t *testing.T) {
 	client := server.Client()
 	h := &JwksHandler{Url: server.URL}
 
-	if err := h.EnsureLoaded(testLogger(), client, false); err != nil {
+	if err := h.EnsureLoadedContext(context.Background(), testLogger(), client, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -350,7 +350,7 @@ func TestEnsureLoadedServesCacheOnReloadFailure(t *testing.T) {
 
 	// IdP goes down; a forced reload must not break authentication.
 	fail.Store(true)
-	if err := h.EnsureLoaded(testLogger(), client, true); err != nil {
+	if err := h.EnsureLoadedContext(context.Background(), testLogger(), client, true); err != nil {
 		t.Fatalf("a reload failure with cached keys must not fail the request: %v", err)
 	}
 
@@ -370,7 +370,7 @@ func TestEnsureLoadedFailsClosedWithoutCache(t *testing.T) {
 
 	h := &JwksHandler{Url: server.URL}
 
-	if err := h.EnsureLoaded(testLogger(), server.Client(), false); err == nil {
+	if err := h.EnsureLoadedContext(context.Background(), testLogger(), server.Client(), false); err == nil {
 		t.Fatal("expected an error when there are no usable keys")
 	}
 }
@@ -388,7 +388,7 @@ func TestEnsureLoadedSkipsHttpWhenCacheIsFresh(t *testing.T) {
 
 	// No keys and CacheDate is fresh: the "max cache timeout" rule still asks
 	// for a reload, but not before the 5 minute force-reload window.
-	if err := h.EnsureLoaded(testLogger(), server.Client(), false); err == nil {
+	if err := h.EnsureLoadedContext(context.Background(), testLogger(), server.Client(), false); err == nil {
 		t.Fatal("expected an error for an empty JWKS")
 	}
 
@@ -399,7 +399,7 @@ func TestEnsureLoadedSkipsHttpWhenCacheIsFresh(t *testing.T) {
 
 	before := hits.Load()
 	for i := 0; i < 5; i++ {
-		if err := h.EnsureLoaded(testLogger(), server.Client(), false); err != nil {
+		if err := h.EnsureLoadedContext(context.Background(), testLogger(), server.Client(), false); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	}
@@ -427,7 +427,7 @@ func TestEnsureLoadedDoesNotStampedeTheIdp(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = h.EnsureLoaded(testLogger(), client, true)
+			_ = h.EnsureLoadedContext(context.Background(), testLogger(), client, true)
 		}()
 	}
 	wg.Wait()
@@ -467,7 +467,7 @@ func TestEnsureLoadedNilLoggerDoesNotPanic(t *testing.T) {
 
 	h := &JwksHandler{Url: server.URL}
 
-	if err := h.EnsureLoaded(nil, server.Client(), false); err == nil {
+	if err := h.EnsureLoadedContext(context.Background(), nil, server.Client(), false); err == nil {
 		t.Fatal("expected an error for an empty JWKS")
 	}
 }
@@ -493,7 +493,7 @@ func TestKeyfuncConcurrentWithReload(t *testing.T) {
 	h := &JwksHandler{Url: server.URL}
 	client := server.Client()
 
-	if err := h.EnsureLoaded(testLogger(), client, true); err != nil {
+	if err := h.EnsureLoadedContext(context.Background(), testLogger(), client, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -512,7 +512,7 @@ func TestKeyfuncConcurrentWithReload(t *testing.T) {
 				}
 
 				turn.Add(1)
-				_ = h.EnsureLoaded(testLogger(), client, true)
+				_ = h.EnsureLoadedContext(context.Background(), testLogger(), client, true)
 
 				for _, kid := range []string{"kid-a", "kid-b"} {
 					_, _ = h.Keyfunc(&jwt.Token{

@@ -666,14 +666,8 @@ func TestParseCookieSameSite(t *testing.T) {
 					t.Fatalf("expected error for %q", tc.in)
 				}
 				// Must never silently degrade to SameSiteDefaultMode (no attribute).
-				if mode == http.SameSiteDefaultMode {
-					t.Fatalf("unknown value %q degraded to SameSiteDefaultMode", tc.in)
-				}
-				// The lenient wrapper must also fail closed, never to DefaultMode.
-				if got := parseCookieSameSite(tc.in); got == http.SameSiteDefaultMode {
-					t.Fatalf("parseCookieSameSite(%q) = SameSiteDefaultMode", tc.in)
-				} else if got != http.SameSiteLaxMode {
-					t.Fatalf("parseCookieSameSite(%q) = %v, want Lax", tc.in, got)
+				if mode != http.SameSiteLaxMode {
+					t.Fatalf("mode for unknown value %q = %v, want Lax", tc.in, mode)
 				}
 				return
 			}
@@ -682,9 +676,6 @@ func TestParseCookieSameSite(t *testing.T) {
 			}
 			if mode != tc.want {
 				t.Fatalf("mode = %v, want %v", mode, tc.want)
-			}
-			if got := parseCookieSameSite(tc.in); got != tc.want {
-				t.Fatalf("parseCookieSameSite(%q) = %v, want %v", tc.in, got, tc.want)
 			}
 		})
 	}

@@ -12,6 +12,20 @@ import (
 	"time"
 )
 
+type BoolPredicate func() bool
+
+func And(a, b BoolPredicate) BoolPredicate {
+	return func() bool { return a() && b() }
+}
+
+func Or(a, b BoolPredicate) BoolPredicate {
+	return func() bool { return a() || b() }
+}
+
+func Not(a BoolPredicate) BoolPredicate {
+	return func() bool { return !a() }
+}
+
 // testDef is a Def exercising every operator, function and resolution hook the
 // evaluator supports. It mirrors how src/rules/parser.go wires the package: a
 // function map for matchers plus logical operators only, which is exactly why
@@ -99,16 +113,12 @@ func testDef() Def {
 }
 
 // testEQ is a generic equality over the value kinds the evaluator can produce.
-// lib.Equals deliberately only handles strings and string slices, so it cannot
-// stand in for the host operator when comparing numbers.
 func testEQ(a, b interface{}) BoolPredicate {
 	return func() bool { return reflect.DeepEqual(a, b) }
 }
 
-// testGetProperty adds integer indexing on top of lib.GetStringMapValue so that
-// a chained index expression (headers["X-Group"][0]) is reachable. The real
-// hosts only wire GetStringMapValue, which refuses non-string keys - that
-// refusal is asserted separately.
+// testGetProperty looks up map keys, and also slice indexes so that a chained
+// index expression (headers["X-Group"][0]) is reachable.
 func testGetProperty(mapVal, keyVal interface{}) (interface{}, error) {
 	if idx, ok := keyVal.(int); ok {
 		items, ok := mapVal.([]string)
@@ -120,7 +130,19 @@ func testGetProperty(mapVal, keyVal interface{}) (interface{}, error) {
 		}
 		return items[idx], nil
 	}
-	return GetStringMapValue(mapVal, keyVal)
+
+	key, ok := keyVal.(string)
+	if !ok {
+		return nil, errors.New("only string keys are supported")
+	}
+	switch m := mapVal.(type) {
+	case map[string][]string:
+		return m[key], nil
+	case map[string]string:
+		return m[key], nil
+	default:
+		return nil, fmt.Errorf("type %T is not supported", m)
+	}
 }
 
 type explodeError struct{}

@@ -94,13 +94,6 @@ func logIdcErrorBody(toa *Gatepost, operation string, resp *http.Response) {
 	toa.logger.Log(logging.LevelWarn, "%s: Provider returned status %d: %s", operation, resp.StatusCode, capIdcErrorBody(toa, body))
 }
 
-func GetOidcDiscovery(logger *logging.Logger, httpClient *http.Client, providerUrl *url.URL) (*oidc.OidcDiscovery, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultOidcTimeout)
-	defer cancel()
-
-	return GetOidcDiscoveryContext(ctx, logger, httpClient, providerUrl)
-}
-
 // GetOidcDiscoveryContext fetches the provider's discovery document. Discovery runs
 // under the middleware's load lock, so it must not be able to hang.
 func GetOidcDiscoveryContext(ctx context.Context, logger *logging.Logger, httpClient *http.Client, providerUrl *url.URL) (*oidc.OidcDiscovery, error) {

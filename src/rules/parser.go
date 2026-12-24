@@ -5,7 +5,6 @@ package rules
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/BlackDark/gatepost/src/predicate"
 )
@@ -97,22 +96,6 @@ func notFunc(elem TreeBuilder) TreeBuilder {
 	}
 }
 
-// ParseMatchers returns the subset of matchers in the Tree matching the given matchers.
-func (tree *Tree) ParseMatchers(matchers []string) []string {
-	switch tree.Matcher {
-	case and, or:
-		return append(tree.RuleLeft.ParseMatchers(matchers), tree.RuleRight.ParseMatchers(matchers)...)
-	default:
-		for _, matcher := range matchers {
-			if tree.Matcher == matcher {
-				return lower(tree.Value)
-			}
-		}
-
-		return nil
-	}
-}
-
 // CheckRule validates the given rule.
 func CheckRule(rule *Tree) error {
 	if len(rule.Value) == 0 {
@@ -126,13 +109,4 @@ func CheckRule(rule *Tree) error {
 	}
 
 	return nil
-}
-
-func lower(slice []string) []string {
-	lowerStrings := make([]string, 0, len(slice))
-	for _, value := range slice {
-		lowerStrings = append(lowerStrings, strings.ToLower(value))
-	}
-
-	return lowerStrings
 }

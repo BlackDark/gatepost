@@ -158,19 +158,10 @@ func clearChunkedCookie(config *config.Config, rw http.ResponseWriter, req *http
 	return err
 }
 
-// parseCookieSameSite maps a configured value to a SameSite mode. Unrecognised
-// values fall back to Lax: never to SameSiteDefaultMode, which serialises to no
-// SameSite attribute at all and silently relies on the browser default.
-func parseCookieSameSite(sameSite string) http.SameSite {
-	mode, err := parseCookieSameSiteChecked(sameSite)
-	if err != nil {
-		return http.SameSiteLaxMode
-	}
-	return mode
-}
-
-// parseCookieSameSiteChecked is parseCookieSameSite plus a descriptive error for
-// unknown values, so callers that can log can surface the misconfiguration.
+// parseCookieSameSiteChecked maps a configured value to a SameSite mode. An
+// unrecognised value returns an error and Lax: never SameSiteDefaultMode, which
+// serialises to no SameSite attribute at all and silently relies on the browser
+// default.
 func parseCookieSameSiteChecked(sameSite string) (http.SameSite, error) {
 	switch sameSite {
 	case "none":
