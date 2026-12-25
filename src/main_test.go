@@ -1138,6 +1138,7 @@ func TestAuthorizationParamsOverrideAllowlist(t *testing.T) {
 // Reserved keys are skipped at runtime too.
 func TestAuthorizationParams_ReservedKeysSkipped(t *testing.T) {
 	toa := newAuthBehaviorTestAuth(t)
+	toa.Config.Provider.ClientId = "test-client"
 	toa.Config.LoginUri = "/login"
 	toa.Config.PostLoginRedirectUri = "/"
 	toa.Config.Scopes = []string{"openid"}
@@ -1158,8 +1159,8 @@ func TestAuthorizationParams_ReservedKeysSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := location.Query().Get("client_id"); got != "test-client" && got == "evil-client" {
-		t.Fatal("reserved client_id must not be overridable")
+	if got := location.Query().Get("client_id"); got != "test-client" {
+		t.Fatalf("client_id=%q want test-client: reserved keys must not be overridable", got)
 	}
 	if got := location.Query().Get("redirect_uri"); strings.Contains(got, "evil.example") {
 		t.Fatalf("reserved redirect_uri was overridden: %q", got)
@@ -1303,10 +1304,9 @@ func TestHandleLogout_RevokesRefreshTokenAndSurvivesFailure(t *testing.T) {
 	cases := []struct {
 		name         string
 		revokeStatus int
-		wantRevoked  bool
 	}{
-		{name: "revocation_succeeds", revokeStatus: http.StatusOK, wantRevoked: true},
-		{name: "revocation_fails_but_logout_continues", revokeStatus: http.StatusInternalServerError, wantRevoked: false},
+		{name: "revocation_succeeds", revokeStatus: http.StatusOK},
+		{name: "revocation_fails_but_logout_continues", revokeStatus: http.StatusInternalServerError},
 	}
 
 	for _, tc := range cases {
@@ -1338,17 +1338,11 @@ func TestHandleLogout_RevokesRefreshTokenAndSurvivesFailure(t *testing.T) {
 				t.Fatalf("status=%d want 302, body=%q", rw.Code, rw.Body.String())
 			}
 
-			_ = revoked
-			if tc.wantRevoked {
-				if revoked != "refresh-abc" {
-					t.Fatalf("revocation not called with the session refresh token, got %q", revoked)
-				}
-				if !strings.Contains(rw.Header().Get("Location"), "idp.example.com/logout") {
-					t.Fatalf("unexpected Location %q", rw.Header().Get("Location"))
-				}
-			} else if !strings.Contains(rw.Header().Get("Location"), "idp.example.com/logout") {
-				// The revocation failed, but the logout must still have happened.
-				t.Fatalf("a failed revocation must not block logout, Location=%q", rw.Header().Get("Location"))
+			if revoked != "refresh-abc" {
+				t.Fatalf("revocation not called with the session refresh token, got %q", revoked)
+			}
+			if !strings.Contains(rw.Header().Get("Location"), "idp.example.com/logout") {
+				t.Fatalf("logout must continue whatever the revocation answers, Location=%q", rw.Header().Get("Location"))
 			}
 		})
 	}
@@ -1469,20 +1463,6 @@ func (c *countingResponseWriter) WriteHeader(code int) {
 
 func (c *countingResponseWriter) Write(b []byte) (int, error) { return c.rec.Write(b) }
 
-// failingSessionStorage seals nothing. Every store fails, which is what an
-// oversized session (ErrSessionTooLarge) looks like to the middleware.
-type failingSessionStorage struct {
-	err error
-}
-
-func (f *failingSessionStorage) StoreSession(*logging.Logger, *config.Config, string, *session.SessionState) (string, error) {
-	return "", f.err
-}
-
-func (f *failingSessionStorage) TryGetSession(*logging.Logger, *config.Config, string) (*session.SessionState, error) {
-	return nil, nil
-}
-
 // countingSessionStorage reads a fixed session, records how often it was stored, and
 // fails every store with err. It is what an oversized session (ErrSessionTooLarge)
 // looks like to the middleware.
@@ -1592,7 +1572,7 @@ func TestServeHTTP_UnpersistableSessionIsNotForwarded(t *testing.T) {
 func TestEstablishSession_StoreFailureIsClean500(t *testing.T) {
 	h := newCallbackHarness(t, "Introspection")
 	defer h.server.Close()
-	h.toa.SessionStorage = &failingSessionStorage{err: session.ErrSessionTooLarge}
+	h.toa.SessionStorage = &countingSessionStorage{err: session.ErrSessionTooLarge}
 
 	rw := &countingResponseWriter{rec: httptest.NewRecorder()}
 

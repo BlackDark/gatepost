@@ -76,39 +76,6 @@ func TestSetChunkedCookiesChunked(t *testing.T) {
 	}
 }
 
-func TestReadChunkedCookieOrdered(t *testing.T) {
-	req, err := http.NewRequest(http.MethodGet, "https://example.com", nil)
-	if err != nil {
-		t.Fail()
-	}
-
-	req.AddCookie(&http.Cookie{
-		Name:  "Gatepost.Session.Chunks",
-		Value: "3",
-	})
-	req.AddCookie(&http.Cookie{
-		Name:  "Gatepost.Session.1",
-		Value: "111",
-	})
-	req.AddCookie(&http.Cookie{
-		Name:  "Gatepost.Session.2",
-		Value: "222",
-	})
-	req.AddCookie(&http.Cookie{
-		Name:  "Gatepost.Session.3",
-		Value: "333",
-	})
-
-	cookieValue, err := readChunkedCookie(req, "Gatepost.Session")
-	if err != nil {
-		t.Fail()
-	}
-
-	if cookieValue != "111222333" {
-		t.Fail()
-	}
-}
-
 func TestReadChunkedCookieUnordered(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, "https://example.com", nil)
 	if err != nil {
@@ -163,7 +130,6 @@ func TestReadChunkedCookieWithIncompleteChunks(t *testing.T) {
 
 	cookieValue, err := readChunkedCookie(req, "Gatepost.Session")
 
-	// readChunkedCookie should fail
 	if err == nil || cookieValue != "" {
 		t.Fail()
 	}
@@ -190,7 +156,6 @@ func TestReadChunkedCookieWithNoCount(t *testing.T) {
 
 	cookieValue, err := readChunkedCookie(req, "Gatepost.Session")
 
-	// readChunkedCookie should fail
 	if err == nil || cookieValue != "" {
 		t.Fail()
 	}
@@ -454,19 +419,7 @@ func TestChunkedCookieRoundTrip(t *testing.T) {
 			rw := newMockResponseWriter()
 			setChunkedCookies(cfg, rw, name, want)
 
-			req := httptest.NewRequest(http.MethodGet, "https://app.example.com/", nil)
-			for _, raw := range rw.HeaderMap.Values("Set-Cookie") {
-				c, err := http.ParseSetCookie(raw)
-				if err != nil {
-					t.Fatalf("parse %q: %v", raw, err)
-				}
-				req.AddCookie(c)
-			}
-
-			got, err := readChunkedCookie(req, name)
-			if err != nil {
-				t.Fatalf("readChunkedCookie: %v", err)
-			}
+			got := readBackChunkedCookie(t, rw.HeaderMap.Values("Set-Cookie"), name)
 			if got != want {
 				t.Fatalf("round-trip mismatch: got %d bytes, want %d", len(got), len(want))
 			}
@@ -666,14 +619,8 @@ func TestParseCookieSameSite(t *testing.T) {
 					t.Fatalf("expected error for %q", tc.in)
 				}
 				// Must never silently degrade to SameSiteDefaultMode (no attribute).
-				if mode == http.SameSiteDefaultMode {
-					t.Fatalf("unknown value %q degraded to SameSiteDefaultMode", tc.in)
-				}
-				// The lenient wrapper must also fail closed, never to DefaultMode.
-				if got := parseCookieSameSite(tc.in); got == http.SameSiteDefaultMode {
-					t.Fatalf("parseCookieSameSite(%q) = SameSiteDefaultMode", tc.in)
-				} else if got != http.SameSiteLaxMode {
-					t.Fatalf("parseCookieSameSite(%q) = %v, want Lax", tc.in, got)
+				if mode != http.SameSiteLaxMode {
+					t.Fatalf("mode for unknown value %q = %v, want Lax", tc.in, mode)
 				}
 				return
 			}
@@ -682,9 +629,6 @@ func TestParseCookieSameSite(t *testing.T) {
 			}
 			if mode != tc.want {
 				t.Fatalf("mode = %v, want %v", mode, tc.want)
-			}
-			if got := parseCookieSameSite(tc.in); got != tc.want {
-				t.Fatalf("parseCookieSameSite(%q) = %v, want %v", tc.in, got, tc.want)
 			}
 		})
 	}

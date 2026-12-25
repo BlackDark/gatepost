@@ -223,7 +223,7 @@ func TestCheck_AllowThroughRealAllowStub(t *testing.T) {
 	}
 }
 
-// TestCheck_RecoversFromPanicInHandler is the regression test for the panic
+// TestRecoveryInterceptor_ConvertsPanicToError is the regression test for the panic
 // isolation this gRPC server relies on: grpc-go's default behavior (unlike
 // net/http) is to crash the whole process on a handler panic, which would
 // take the entire auth service down on any single malformed/unexpected

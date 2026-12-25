@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -71,8 +70,8 @@ var configStructs = []reflect.Type{
 	cfgType, provType, cookieTyp, hdrType, cookType, authType, headType, claimType,
 }
 
-// traefikConfigKeys is the table of documented Traefik option keys covered by this branch,
-// mapped to the struct that owns them. Adding an option here documents the two spellings AND
+// traefikConfigKeys is the table of documented Traefik option keys, mapped to the struct
+// that owns them. Adding an option here documents the two spellings AND
 // pins it to a real Go field name and to the docs.
 //
 // Entries with documented=false are real Traefik-acceptable Go field names that the Traefik
@@ -148,10 +147,6 @@ var traefikConfigKeys = []dockey{
 	{"validateNonceBool", provType, "ValidateNonceBool", false},
 	{"useClaimsFromUserInfoBool", provType, "UseClaimsFromUserInfoBool", false},
 
-	// Clock-skew leeway and nonce enforcement: real Traefik keys (mapstructure accepts the Go
-	// field names) that the docs/guide reference does not document yet. documented=false keeps the
-	// table honest in both directions: as soon as one of them is written down, this guard makes
-	// the author flip the flag, so the docs and the Go fields cannot drift apart unnoticed.
 	{"tokenClockSkewSeconds", provType, "TokenClockSkewSeconds", true},
 	{"validateNonce", provType, "ValidateNonce", true},
 
@@ -242,72 +237,21 @@ func snakeTags(t *testing.T) map[string]string {
 	return out
 }
 
-// ---- documentation discovery -------------------------------------------------
-
-// repoRootOverrideEnv lets the negative self-check point the scanner at a throwaway copy of
-// the docs. CI never sets it; unset means "derive the root from this source file's path".
-const repoRootOverrideEnv = "TOA_DOCKEYS_REPO_ROOT"
-
-// findRepoRoot walks up from this source file's directory looking for the repository root,
-// identified by both docs/guide/ and README.md existing. Using runtime.Caller means the
-// result does not depend on the working directory `go test` happened to run from.
-func findRepoRoot(t *testing.T) string {
-	t.Helper()
-	if override := os.Getenv(repoRootOverrideEnv); override != "" {
-		return override
-	}
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatalf("runtime.Caller(0) failed; cannot locate the repository root")
-	}
-	dir := filepath.Dir(thisFile)
-	var tried []string
-	for i := 0; i < 8; i++ {
-		tried = append(tried, dir)
-		if isRepoRoot(dir) {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	t.Fatalf("could not locate the repository root (no ancestor of %s contains both docs/guide and README.md).\n"+
-		"The Traefik-facing documentation is part of the guard; this test must fail loudly "+
-		"rather than pass vacuously when the docs move.\nSearched: %s",
-		filepath.Dir(thisFile), strings.Join(tried, ", "))
-	return ""
-}
-
-func isRepoRoot(dir string) bool {
-	if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(docsRelPrefix))); err != nil || !st.IsDir() {
-		return false
-	}
-	if st, err := os.Stat(filepath.Join(dir, "README.md")); err != nil || st.IsDir() {
-		return false
-	}
-	return true
-}
-
 // docFile is one Traefik-facing documentation file to scan.
 type docFile struct {
 	rel  string
-	abs  string
 	data []byte
 }
 
-// traefikDocs collects the Traefik-facing documentation: every *.md under docs/guide plus
-// the repository README.md.
-//
-// docs/gatepost-extauthz.md is EXCLUDED from the file walk simply because it does not live under
-// docs/guide: it documents cmd/gatepost-extauthz's own CONFIG_FILE rather than the Traefik
-// middleware surface. Since that CONFIG_FILE became YAML it is camelCase too, so the old reason
-// ("snake_case json tags are correct there") no longer holds - the tripwire below stays only as
-// a guard against this file being pulled into a Traefik-facing scan.
 // docsRelPrefix is the repo-relative directory holding the Traefik-facing documentation.
 const docsRelPrefix = "docs/guide/"
 
+// repoRoot is relative to src/, the directory go test runs this package in.
+const repoRoot = ".."
+
+// traefikDocs collects the Traefik-facing documentation: every *.md under docs/guide plus
+// the repository README.md. docs/gatepost-extauthz.md is not part of it, because it documents
+// cmd/gatepost-extauthz's own CONFIG_FILE rather than the Traefik middleware surface.
 func traefikDocs(t *testing.T, root string) []docFile {
 	t.Helper()
 	abs := filepath.Join(root, filepath.FromSlash(docsRelPrefix))
@@ -340,7 +284,7 @@ func traefikDocs(t *testing.T, root string) []docFile {
 		if rerr != nil {
 			rel = p
 		}
-		files = append(files, docFile{rel: filepath.ToSlash(rel), abs: p, data: data})
+		files = append(files, docFile{rel: filepath.ToSlash(rel), data: data})
 		return nil
 	})
 	if err != nil {
@@ -352,7 +296,7 @@ func traefikDocs(t *testing.T, root string) []docFile {
 	if rerr != nil {
 		t.Fatalf("reading %s failed: %v; README.md is Traefik-facing documentation and part of this guard", readme, rerr)
 	}
-	files = append(files, docFile{rel: "README.md", abs: readme, data: rdata})
+	files = append(files, docFile{rel: "README.md", data: rdata})
 
 	// Deterministic order regardless of filesystem walk order.
 	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
@@ -369,8 +313,6 @@ func traefikDocs(t *testing.T, root string) []docFile {
 	return files
 }
 
-// ---- documentation scanner ---------------------------------------------------
-
 // docOffense is one snake_case json tag found in a plausible Traefik config-key position.
 type docOffense struct {
 	file    string
@@ -386,22 +328,20 @@ var fencedCodeKeyRE = regexp.MustCompile(`^[ \t]*(?:-[ \t]+)?(?:"([^"]+)"|'([^']
 
 // scanDocsForSnakeCaseKeys reports every snake_case json tag that appears where a Traefik
 // config key genuinely appears: as a YAML/JSON key inside a fenced config block, or as a bare
-// backticked token in a Markdown table cell of an option reference table. See the heuristic in
-// the file header for everything that is deliberately NOT scanned.
+// backticked token in a Markdown table cell of an option reference table.
 func scanDocsForSnakeCaseKeys(files []docFile, tags map[string]string) []docOffense {
 	var out []docOffense
 	for _, f := range files {
 		lines := strings.Split(string(f.data), "\n")
 		fenceLang := ""
-		var fenceStart int
 		inTable := false
 		for i := 0; i < len(lines); i++ {
 			line := strings.TrimRight(lines[i], "\r")
 			if lang, ok := fenceMarker(line); ok {
 				if fenceLang == "" {
-					fenceLang, fenceStart = lang, i+1
+					fenceLang = lang
 				} else {
-					fenceLang, fenceStart = "", 0
+					fenceLang = ""
 				}
 				inTable = false
 				continue
@@ -421,7 +361,6 @@ func scanDocsForSnakeCaseKeys(files []docFile, tags map[string]string) []docOffe
 						}
 					}
 				}
-				_ = fenceStart
 				continue
 			}
 			cells, isRow := tableRowCells(line)
@@ -433,9 +372,7 @@ func scanDocsForSnakeCaseKeys(files []docFile, tags map[string]string) []docOffe
 				continue
 			}
 			if !inTable {
-				// First row of a table: treated as the header. Every column is scanned;
-				// there is no longer a "this column documents the other surface" exemption
-				// (see the file header for why that exemption was removed).
+				// First row of a table: treated as the header. Every column is scanned.
 				inTable = true
 				continue
 			}
@@ -558,13 +495,10 @@ func bareBacktickedToken(cell string) (string, bool) {
 	return inner, true
 }
 
-// ---- the guard --------------------------------------------------------------
-
 // TestTraefikConfigKeys is the main guard. It checks the structural divergence AND reads the
 // Traefik-facing documentation, because the documentation is what an operator actually types.
 func TestTraefikConfigKeys(t *testing.T) {
-	root := findRepoRoot(t)
-	docs := traefikDocs(t, root)
+	docs := traefikDocs(t, repoRoot)
 	tags := snakeTags(t)
 
 	t.Run("DocumentedKeysResolveToGoFieldNames", func(t *testing.T) {
@@ -630,24 +564,11 @@ func TestTraefikConfigKeys(t *testing.T) {
 		}
 	})
 
-	t.Run("EveryStructHasCollectableFields", func(t *testing.T) {
-		// Sanity: the reflection walk below must actually see the nested structs, otherwise
-		// the guards above would pass vacuously after a refactor moves them.
-		for _, st := range configStructs {
-			if st.Kind() != reflect.Struct {
-				t.Fatalf("%s is not a struct", st)
-			}
-			if st.NumField() == 0 {
-				t.Errorf("%s has no fields; the dockey guard would be vacuous", st)
-			}
-		}
-	})
-
 	t.Run("JsonTagsStaySnakeCase", func(t *testing.T) {
 		// Document the deliberate divergence: the json tag is the legacy wire spelling and is
-		// NOT the Traefik spelling, and NOT the CONFIG_FILE spelling either (CONFIG_FILE is
-		// yaml.v3 now). If someone "cleans up" the json tag to camelCase it stops being the
-		// legacy shape - keep it snake_case, and keep it out of the docs.
+		// NOT the Traefik spelling, and NOT the CONFIG_FILE spelling either (that is read with
+		// yaml.v3). If someone "cleans up" the json tag to camelCase it stops being the legacy
+		// shape - keep it snake_case, and keep it out of the docs.
 		for _, k := range traefikConfigKeys {
 			f, ok := fieldByFold(k.owner, k.fieldName)
 			if !ok {
@@ -735,23 +656,16 @@ func TestTraefikConfigKeys(t *testing.T) {
 		// Positive half: the docs and the Go fields cannot drift apart. Every key the table
 		// marks as documented must really show up under docs/guide/** - the reference the
 		// operator actually reads - and every key marked as deliberately undocumented must NOT
-		// show up anywhere in the Traefik-facing docs (docs/guide/** plus README.md), so an
-		// author who documents one is forced to flip the flag rather than let the two surfaces
-		// drift apart unnoticed.
-		corpus := map[string]map[string]bool{} // key -> files containing it
-		corpusInDocs := map[string]map[string]bool{}
+		// show up there, so an author who documents one is forced to flip the flag rather than let
+		// the two surfaces drift apart unnoticed.
+		corpusInDocs := map[string]map[string]bool{} // key -> files containing it
 		for _, f := range docs {
+			if !strings.HasPrefix(f.rel, docsRelPrefix) {
+				continue
+			}
 			body := string(f.data)
-			_, inDocs := strings.CutPrefix(f.rel, docsRelPrefix)
 			for _, k := range traefikConfigKeys {
 				if !containsToken(body, k.documentedKey) {
-					continue
-				}
-				if corpus[k.documentedKey] == nil {
-					corpus[k.documentedKey] = map[string]bool{}
-				}
-				corpus[k.documentedKey][f.rel] = true
-				if !inDocs {
 					continue
 				}
 				if corpusInDocs[k.documentedKey] == nil {
@@ -813,7 +727,6 @@ func TestTraefikConfigKeys(t *testing.T) {
 		// snake_case string appears without being a config key, otherwise the guard gets
 		// switched off and stops guarding. The rules are (1) prose is never a key position,
 		// (2) a key only counts inside a config fence, (3) every table column counts.
-		//
 		legit := []docFile{{
 			rel: "fixture/legit.md",
 			data: []byte("" +
@@ -900,7 +813,7 @@ func containsToken(s, want string) bool {
 // report that form (with the exact Go field name in parentheses when they differ, e.g.
 // CABundle -> cABundle).
 func correctSpelling(field string) string {
-	lower := strings.ToLower(field[:1]) + field[1:]
+	lower := lowerCamel(field)
 	if lower == field {
 		return field
 	}

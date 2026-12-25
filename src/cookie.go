@@ -47,7 +47,6 @@ func setChunkedCookies(config *config.Config, rw http.ResponseWriter, cookieName
 	baseCookie := createSessionCookie(config)
 	baseCookie.Name = cookieName
 
-	// Set the cookie
 	if len(cookieChunks) == 1 {
 		c := baseCookie
 		c.Value = cookieValue
@@ -82,20 +81,17 @@ func readChunkedCookie(req *http.Request, cookieName string) (string, error) {
 		return cookie.Value, nil
 	}
 
-	value := ""
-
-	var valueSb58 strings.Builder
+	var value strings.Builder
 	for i := 0; i < chunkCount; i++ {
 		cookie, err := req.Cookie(fmt.Sprintf("%s.%d", cookieName, i+1))
 		if err != nil {
 			return "", err
 		}
 
-		valueSb58.WriteString(cookie.Value)
+		value.WriteString(cookie.Value)
 	}
-	value += valueSb58.String()
 
-	return value, nil
+	return value.String(), nil
 }
 
 func getChunkedCookieCount(req *http.Request, cookieName string) (int, error) {
@@ -158,19 +154,10 @@ func clearChunkedCookie(config *config.Config, rw http.ResponseWriter, req *http
 	return err
 }
 
-// parseCookieSameSite maps a configured value to a SameSite mode. Unrecognised
-// values fall back to Lax: never to SameSiteDefaultMode, which serialises to no
-// SameSite attribute at all and silently relies on the browser default.
-func parseCookieSameSite(sameSite string) http.SameSite {
-	mode, err := parseCookieSameSiteChecked(sameSite)
-	if err != nil {
-		return http.SameSiteLaxMode
-	}
-	return mode
-}
-
-// parseCookieSameSiteChecked is parseCookieSameSite plus a descriptive error for
-// unknown values, so callers that can log can surface the misconfiguration.
+// parseCookieSameSiteChecked maps a configured value to a SameSite mode. An
+// unrecognised value returns an error and Lax: never SameSiteDefaultMode, which
+// serialises to no SameSite attribute at all and silently relies on the browser
+// default.
 func parseCookieSameSiteChecked(sameSite string) (http.SameSite, error) {
 	switch sameSite {
 	case "none":

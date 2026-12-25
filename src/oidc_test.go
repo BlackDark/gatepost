@@ -126,7 +126,6 @@ func TestGetUserInfo_NoEndpoint(t *testing.T) {
 }
 
 func TestGetUserInfo_Success_JWT(t *testing.T) {
-	// Create a private key for signing JWT
 	privateKey, err := generateRSAKey()
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +139,6 @@ func TestGetUserInfo_Success_JWT(t *testing.T) {
 		"aud":   "test-audience",
 	}
 
-	// Create and sign the JWT
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, userInfoClaims)
 	token.Header["kid"] = "test-kid"
 	signedToken, err := token.SignedString(privateKey)
@@ -154,7 +152,6 @@ func TestGetUserInfo_Success_JWT(t *testing.T) {
 	})
 	defer server.Close()
 
-	// Setup JWKS for JWT verification
 	jwksServer := setupJWKS(t, toa, privateKey)
 	defer jwksServer.Close()
 	toa.Config.Provider.ValidateIssuerBool = true
@@ -370,12 +367,10 @@ func TestMergeClaims_ComplexClaims(t *testing.T) {
 
 	merged := mergeClaims(tokenClaims, userInfoClaims)
 
-	// Check that complex claims are properly merged (overwritten)
 	if merged["name"] != "John Doe" {
 		t.Errorf("Expected name to be 'John Doe', but got '%v'", merged["name"])
 	}
 
-	// Groups should be overwritten by userinfo
 	groups, ok := merged["groups"].([]string)
 	if !ok {
 		t.Fatalf("Expected groups to be []string, but got %T", merged["groups"])
@@ -384,7 +379,6 @@ func TestMergeClaims_ComplexClaims(t *testing.T) {
 		t.Errorf("Expected groups to be ['power-user', 'admin'], but got %v", groups)
 	}
 
-	// Roles should be overwritten by userinfo
 	roles, ok := merged["roles"].(map[string]interface{})
 	if !ok {
 		t.Fatalf("Expected roles to be map[string]interface{}, but got %T", merged["roles"])
@@ -400,7 +394,6 @@ func TestMergeClaims_ComplexClaims(t *testing.T) {
 		t.Errorf("Expected app1 roles to be ['admin'], but got %v", roles["app1"])
 	}
 
-	// Address should be added from userinfo
 	address, ok := merged["address"].(map[string]interface{})
 	if !ok {
 		t.Fatalf("Expected address to be map[string]interface{}, but got %T", merged["address"])
@@ -425,12 +418,10 @@ func TestGetUserInfo_InvalidJWT(t *testing.T) {
 	}
 }
 
-// generateRSAKey generates an RSA private key for testing
 func generateRSAKey() (*rsa.PrivateKey, error) {
 	return rsa.GenerateKey(rand.Reader, 2048)
 }
 
-// setupJWKS sets up a JWKS server for JWT verification in tests
 func setupJWKS(t *testing.T, toa *Gatepost, privateKey *rsa.PrivateKey) *httptest.Server {
 	publicKey := &privateKey.PublicKey
 	jwk := oidc.JwksKey{

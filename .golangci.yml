@@ -38,17 +38,15 @@ linters:
       excludes:
         - G101 # DefaultSecret sentinel refused at startup
         - G117 # Encrypted session cookie must carry tokens
-        # G124 fires on src/cookie.go:128 and :289 and src/session.go:307. All
-        # three build their cookie through createSessionCookie /
-        # makeCookieExpireImmediately, which set Secure/HttpOnly/SameSite from
-        # the SessionCookie config; the flagged literal is a copy whose flags
-        # are applied by those helpers, so gosec cannot see them. Suppressed
-        # because fixing the code means weakening the cookie hardening this
-        # middleware depends on.
+        # G124 fires on the cookies built in src/cookie.go and src/session.go.
+        # Their flags come from createSessionCookie or from the SessionCookie
+        # config, so gosec cannot see them. Suppressed because fixing the code
+        # means weakening the cookie hardening this middleware depends on.
         - G124
         - G402 # Provider.InsecureSkipVerify is explicit opt-in
-        # G710 fires on src/main.go:856 and :1175, both http.Redirect calls fed
-        # by redirectUrl. That value is only ever a target validated against
+        # G710 fires on the http.Redirect calls in handleCallback and
+        # handleUnauthorized (src/main.go), both fed by the post-login redirect
+        # URL. That value is only ever a target validated against
         # ValidPostLoginRedirectUris, or the state-carried post-login URI from a
         # validated callback; an attacker-controlled string never reaches it.
         # Suppressing it is not a relaxation - the allow-list check is the

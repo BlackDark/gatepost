@@ -113,7 +113,7 @@ func (p *predicateParser) evaluateExpr(n ast.Expr) (interface{}, error) {
 		return val, nil
 
 	case *ast.SelectorExpr:
-		fields, err := evaluateSelector(l, []string{})
+		fields, err := evaluateSelector(l)
 		if err != nil {
 			return nil, err
 		}
@@ -171,7 +171,7 @@ func (p *predicateParser) evaluateExpr(n ast.Expr) (interface{}, error) {
 // user-authored rule of the form "a.a.a...b" burned ~16s of CPU at 60k levels
 // and ~32s at 80k, so a single config value was enough to exhaust CPU. Callers
 // have to parse user-authored rule expressions, so the walk must stay linear.
-func evaluateSelector(sel *ast.SelectorExpr, fields []string) ([]string, error) {
+func evaluateSelector(sel *ast.SelectorExpr) ([]string, error) {
 	names := make([]string, 0, 8)
 
 	for {
@@ -184,12 +184,12 @@ func evaluateSelector(sel *ast.SelectorExpr, fields []string) ([]string, error) 
 			sel = l
 
 		case *ast.Ident:
-			out := make([]string, 0, len(names)+1+len(fields))
+			out := make([]string, 0, len(names)+1)
 			out = append(out, l.Name)
 			for i := len(names) - 1; i >= 0; i-- {
 				out = append(out, names[i])
 			}
-			return append(out, fields...), nil
+			return out, nil
 
 		default:
 			return nil, fmt.Errorf("unsupported selector type: %T", l)

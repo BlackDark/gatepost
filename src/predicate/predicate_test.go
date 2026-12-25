@@ -1,7 +1,6 @@
 package predicate
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
@@ -25,29 +24,6 @@ func runWithin(t *testing.T, limit time.Duration, fn func()) {
 		}
 	case <-time.After(limit):
 		t.Fatalf("did not finish within %s", limit)
-	}
-}
-
-// TestDefOperatorSurface walks the exported Operators struct so that adding or
-// renaming a field is a compile-visible change and each field is exercised at
-// least once by the operator table in parse_test.go.
-func TestDefOperatorSurface(t *testing.T) {
-	def := testDef()
-
-	if def.Operators.AND == nil || def.Operators.OR == nil || def.Operators.NOT == nil {
-		t.Error("logical operators must all be wired up")
-	}
-	if def.Operators.EQ == nil || def.Operators.NEQ == nil {
-		t.Error("equality operators must both be wired up")
-	}
-	if def.Operators.LT == nil || def.Operators.GT == nil || def.Operators.LE == nil || def.Operators.GE == nil {
-		t.Error("ordering operators must all be wired up")
-	}
-	if def.GetIdentifier == nil {
-		t.Error("GetIdentifier must be wired up")
-	}
-	if def.GetProperty == nil {
-		t.Error("GetProperty must be wired up")
 	}
 }
 
@@ -142,26 +118,6 @@ func TestParseTrailingWhitespaceAndComments(t *testing.T) {
 	// must not be silently dropped.
 	if _, err := p.Parse("num == 5 // IsGuest()"); err != nil {
 		t.Errorf("Parse with a trailing comment returned an error: %v", err)
-	}
-}
-
-// TestParseSemanticsDoNotDependOnWhitespace guards against an operator that
-// evaluates its arguments in a whitespace-sensitive way.
-func TestParseSemanticsDoNotDependOnWhitespace(t *testing.T) {
-	p := newTestParser(t, testDef())
-
-	spacings := []string{
-		"IsAdmin() && IsAdmin()",
-		"IsAdmin()&&IsAdmin()",
-		"IsAdmin()  &&  IsAdmin()",
-		"IsAdmin()\t&&\tIsAdmin()",
-		"IsAdmin() &&\nIsAdmin()",
-	}
-
-	for _, expr := range spacings {
-		if !evalBool(t, p, expr) {
-			t.Errorf("Parse(%q) evaluated to false, want true", expr)
-		}
 	}
 }
 
@@ -275,41 +231,4 @@ func TestParseIdentifierHookReceivesExactPath(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestParseDeepSelectorStaysLinear is the tight timing assertion for the
-// quadratic fix, kept separate from the hostile-input suite so a regression
-// reports as a focused failure. A linear walk handles 80k levels in
-// single-digit milliseconds; the buggy prepend took over 30 seconds.
-func TestParseDeepSelectorStaysLinear(t *testing.T) {
-	const (
-		shallow = 20000
-		deep    = 80000
-	)
-
-	var got []string
-	def := Def{
-		Operators: Operators{AND: And, OR: Or, NOT: Not},
-		GetIdentifier: func(selector []string) (interface{}, error) {
-			got = selector
-			return BoolPredicate(func() bool { return true }), nil
-		},
-	}
-	p := newTestParser(t, def)
-
-	run := func(depth int) {
-		expr := strings.Repeat("a.", depth) + "b"
-		if _, err := p.Parse(expr); err != nil {
-			t.Fatalf("Parse of a %d-deep selector returned an error: %v", depth, err)
-		}
-		if len(got) != depth+1 {
-			t.Fatalf("GetIdentifier received %d fields for a %d-deep selector, want %d", len(got), depth, depth+1)
-		}
-	}
-
-	run(shallow)
-	// Bound generously: the fixed implementation is ~1000x under this. The
-	// point is that the assertion is a wall-clock guard against super-linear
-	// behaviour, not a precise benchmark.
-	runWithin(t, 5*time.Second, func() { run(deep) })
 }

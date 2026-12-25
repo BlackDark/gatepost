@@ -100,53 +100,6 @@ func ParseUrl(rawUrl string) (*url.URL, error) {
 	return u, nil
 }
 
-func getSchemeFromRequest(req *http.Request) string {
-	scheme := req.Header.Get("X-Forwarded-Proto")
-	if scheme == "" {
-		if req.TLS != nil {
-			scheme = "https"
-		} else {
-			scheme = "http"
-		}
-	}
-	return scheme
-}
-
-func FillHostSchemeFromRequest(req *http.Request, u *url.URL) *url.URL {
-	scheme := getSchemeFromRequest(req)
-	host := req.Header.Get("X-Forwarded-Host")
-	if host == "" {
-		host = req.Host
-	}
-	u.Scheme = scheme
-	u.Host = host
-	return u
-}
-
-func GetFullHost(req *http.Request) string {
-	scheme := getSchemeFromRequest(req)
-	host := req.Header.Get("X-Forwarded-Host")
-	if host == "" {
-		host = req.Host
-	}
-
-	return fmt.Sprintf("%s://%s", scheme, host)
-}
-
-func EnsureAbsoluteUrl(req *http.Request, url string) string {
-	if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") {
-		return url
-	}
-
-	host := GetFullHost(req)
-
-	if !strings.HasPrefix(url, "/") {
-		url = "/" + url
-	}
-
-	return host + url
-}
-
 func ParseBigInt(s string) (*big.Int, error) {
 	b, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {

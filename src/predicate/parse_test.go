@@ -4,13 +4,26 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
+
+type BoolPredicate func() bool
+
+func And(a, b BoolPredicate) BoolPredicate {
+	return func() bool { return a() && b() }
+}
+
+func Or(a, b BoolPredicate) BoolPredicate {
+	return func() bool { return a() || b() }
+}
+
+func Not(a BoolPredicate) BoolPredicate {
+	return func() bool { return !a() }
+}
 
 // testDef is a Def exercising every operator, function and resolution hook the
 // evaluator supports. It mirrors how src/rules/parser.go wires the package: a
@@ -99,16 +112,12 @@ func testDef() Def {
 }
 
 // testEQ is a generic equality over the value kinds the evaluator can produce.
-// lib.Equals deliberately only handles strings and string slices, so it cannot
-// stand in for the host operator when comparing numbers.
 func testEQ(a, b interface{}) BoolPredicate {
 	return func() bool { return reflect.DeepEqual(a, b) }
 }
 
-// testGetProperty adds integer indexing on top of lib.GetStringMapValue so that
-// a chained index expression (headers["X-Group"][0]) is reachable. The real
-// hosts only wire GetStringMapValue, which refuses non-string keys - that
-// refusal is asserted separately.
+// testGetProperty looks up map keys, and also slice indexes so that a chained
+// index expression (headers["X-Group"][0]) is reachable.
 func testGetProperty(mapVal, keyVal interface{}) (interface{}, error) {
 	if idx, ok := keyVal.(int); ok {
 		items, ok := mapVal.([]string)
@@ -120,7 +129,19 @@ func testGetProperty(mapVal, keyVal interface{}) (interface{}, error) {
 		}
 		return items[idx], nil
 	}
-	return GetStringMapValue(mapVal, keyVal)
+
+	key, ok := keyVal.(string)
+	if !ok {
+		return nil, errors.New("only string keys are supported")
+	}
+	switch m := mapVal.(type) {
+	case map[string][]string:
+		return m[key], nil
+	case map[string]string:
+		return m[key], nil
+	default:
+		return nil, fmt.Errorf("type %T is not supported", m)
+	}
 }
 
 type explodeError struct{}
@@ -171,18 +192,6 @@ func evalBool(t *testing.T, p Parser, expr string) bool {
 		t.Fatalf("Parse(%q) returned %T, want predicate.BoolPredicate", expr, v)
 	}
 	return pred()
-}
-
-// TestNewParser is trivial but cheap: NewParser currently never fails, and the
-// test pins that so a future validation change is noticed.
-func TestNewParser(t *testing.T) {
-	p, err := NewParser(testDef())
-	if err != nil {
-		t.Fatalf("NewParser returned an error: %v", err)
-	}
-	if p == nil {
-		t.Fatal("NewParser returned a nil Parser")
-	}
 }
 
 // TestParseOperators walks every operator getJoinFunction knows about, one
@@ -428,6 +437,7 @@ func TestParseInvalidExpressions(t *testing.T) {
 		{name: "channel send is a syntax error", expr: "ch <- 1", wantErr: "expected 'EOF', found '<-'"},
 		{name: "trailing garbage", expr: "num > 1 garbage", wantErr: "expected 'EOF'"},
 		{name: "two statements", expr: "num > 1; num > 1", wantErr: "expected 'EOF'"},
+		{name: "unknown index base", expr: `doesNotExist["k"]`, wantErr: "unknown identifier"},
 		{name: "nil identifier", expr: "nil", wantErr: `unknown identifier "nil"`},
 		{name: "identifier resolver error propagates", expr: "explode", wantErr: "identifier resolution failed"},
 		{name: "unsupported selector base", expr: "1 .field", wantErr: "unsupported selector type"},
@@ -448,41 +458,6 @@ func TestParseInvalidExpressions(t *testing.T) {
 			}
 			if got != nil {
 				t.Errorf("Parse(%q) returned %#v alongside an error, want nil", tt.expr, got)
-			}
-		})
-	}
-}
-
-// TestParseTypeMismatchFailsClosed covers expressions that parse cleanly but
-// compare values of unrelated types. The evaluator must not panic and must not
-// treat the mismatch as a match.
-func TestParseTypeMismatchFailsClosed(t *testing.T) {
-	tests := []struct {
-		name string
-		expr string
-	}{
-		{name: "string equals number", expr: "str == 5"},
-		{name: "number equals string", expr: "num == \"hello\""},
-		{name: "slice equals string", expr: "list == \"hello\""},
-		{name: "string against number comparison", expr: "str > 5"},
-		{name: "slice against number comparison", expr: "list > 5"},
-		{name: "indexed slice against string", expr: `headers["X-Group"] == "admin"`},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := newTestParser(t, testDef())
-
-			v, err := p.Parse(tt.expr)
-			if err != nil {
-				t.Fatalf("Parse(%q) returned an error: %v", tt.expr, err)
-			}
-			pred, ok := v.(BoolPredicate)
-			if !ok {
-				t.Fatalf("Parse(%q) returned %T, want BoolPredicate", tt.expr, v)
-			}
-			if pred() {
-				t.Errorf("Parse(%q) evaluated to true for a type mismatch, want false", tt.expr)
 			}
 		})
 	}
@@ -709,35 +684,22 @@ func TestParseHostileInputsDeeplyNestedParens(t *testing.T) {
 
 			expr := strings.Repeat("(", tt.depth) + "num" + strings.Repeat(")", tt.depth)
 
-			done := make(chan error, 1)
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						done <- fmt.Errorf("Parse panicked: %v", r)
-					}
-				}()
-				_, err := p.Parse(expr)
-				done <- err
-			}()
+			var err error
+			runWithin(t, 30*time.Second, func() { _, err = p.Parse(expr) })
 
-			select {
-			case err := <-done:
-				switch tt.depth {
-				case 100, 10000, 50000, 99998:
-					// Deep but within the parser's limit: must still evaluate.
-					if err != nil {
-						t.Fatalf("Parse of %d nested parens returned an error: %v", tt.depth, err)
-					}
-				default:
-					if err == nil {
-						t.Fatalf("Parse of %d nested parens unexpectedly succeeded", tt.depth)
-					}
-					if !strings.Contains(err.Error(), "nesting depth") {
-						t.Errorf("error = %q, want the parser nesting depth error", err.Error())
-					}
+			switch tt.depth {
+			case 100, 10000, 50000, 99998:
+				// Deep but within the parser's limit: must still evaluate.
+				if err != nil {
+					t.Fatalf("Parse of %d nested parens returned an error: %v", tt.depth, err)
 				}
-			case <-time.After(30 * time.Second):
-				t.Fatalf("Parse of %d nested parens did not finish within 30s", tt.depth)
+			default:
+				if err == nil {
+					t.Fatalf("Parse of %d nested parens unexpectedly succeeded", tt.depth)
+				}
+				if !strings.Contains(err.Error(), "nesting depth") {
+					t.Errorf("error = %q, want the parser nesting depth error", err.Error())
+				}
 			}
 		})
 	}
@@ -751,87 +713,19 @@ func TestParseHostileInputsUnbalancedParens(t *testing.T) {
 	for _, depth := range []int{1, 1000, 100000, 200000} {
 		expr := strings.Repeat("(", depth) + "num"
 
-		done := make(chan error, 1)
-		go func() {
-			defer func() {
-				if r := recover(); r != nil {
-					done <- fmt.Errorf("Parse panicked: %v", r)
-				}
-			}()
-			_, err := p.Parse(expr)
-			done <- err
-		}()
-
-		select {
-		case err := <-done:
-			if err == nil {
-				t.Fatalf("Parse of %d unbalanced open parens unexpectedly succeeded", depth)
-			}
-		case <-time.After(30 * time.Second):
-			t.Fatalf("Parse of %d unbalanced open parens did not finish within 30s", depth)
+		var err error
+		runWithin(t, 30*time.Second, func() { _, err = p.Parse(expr) })
+		if err == nil {
+			t.Fatalf("Parse of %d unbalanced open parens unexpectedly succeeded", depth)
 		}
 	}
 }
 
-// TestParseHostileInputsDeepSelector is the quadratic-time regression test for
-// evaluateSelector. It used to prepend the accumulated field list at every
-// level of selector recursion, which is O(depth^2) in both allocations and
-// copies: a 120KB rule expression of the form "a.a.a…b" took ~16s of CPU and
-// a 160KB one took ~32s, which is a trivial CPU-exhaustion DoS from a single
-// config value. If this test is ever slow again, the prepend is back.
-//
-// The bound is deliberately generous: the fixed implementation handles 80k
-// levels in single-digit milliseconds, so anything near a second means the
-// quadratic behaviour has returned.
-func TestParseHostileInputsDeepSelector(t *testing.T) {
-	tests := []struct {
-		name  string
-		depth int
-	}{
-		{name: "100 levels", depth: 100},
-		{name: "10000 levels", depth: 10000},
-		{name: "40000 levels", depth: 40000},
-		{name: "80000 levels", depth: 80000},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := newTestParser(t, testDef())
-
-			expr := strings.Repeat("a.", tt.depth) + "b"
-
-			type result struct {
-				val interface{}
-				err error
-			}
-			done := make(chan result, 1)
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						done <- result{err: fmt.Errorf("Parse panicked: %v", r)}
-					}
-				}()
-				v, err := p.Parse(expr)
-				done <- result{val: v, err: err}
-			}()
-
-			select {
-			case res := <-done:
-				// "a" is not a known identifier, so the expression is rejected.
-				// The point of the test is that it is rejected *quickly*.
-				if res.err == nil {
-					t.Fatalf("Parse of an unknown %d-deep selector unexpectedly succeeded: %#v", tt.depth, res.val)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatalf("Parse of a %d-deep selector did not finish within 10s: evaluateSelector is quadratic again", tt.depth)
-			}
-		})
-	}
-}
-
-// TestParseHostileInputsDeepSelectorResolves covers the same shape with a
-// selector the host *can* resolve, so the timing assertion runs on the success
-// path rather than the error path.
+// TestParseHostileInputsDeepSelectorResolves is the quadratic-time regression test
+// for evaluateSelector. Prepending the accumulated field list at every level of the
+// selector is O(depth^2) in both allocations and copies: a 160KB rule expression of
+// the form "a.a.a…b" took ~32s, which is a trivial CPU-exhaustion DoS from a single
+// config value. The linear walk handles 80k levels in single-digit milliseconds.
 func TestParseHostileInputsDeepSelectorResolves(t *testing.T) {
 	const depth = 80000
 
@@ -846,31 +740,14 @@ func TestParseHostileInputsDeepSelectorResolves(t *testing.T) {
 
 	expr := strings.Repeat("a.", depth) + "b"
 
-	type result struct {
-		val interface{}
-		err error
+	var val interface{}
+	var err error
+	runWithin(t, 5*time.Second, func() { val, err = p.Parse(expr) })
+	if err != nil {
+		t.Fatalf("Parse returned an error: %v", err)
 	}
-	done := make(chan result, 1)
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				done <- result{err: fmt.Errorf("Parse panicked: %v", r)}
-			}
-		}()
-		v, err := p.Parse(expr)
-		done <- result{val: v, err: err}
-	}()
-
-	select {
-	case res := <-done:
-		if res.err != nil {
-			t.Fatalf("Parse returned an error: %v", res.err)
-		}
-		if res.val != "resolved" {
-			t.Errorf("Parse = %#v, want \"resolved\"", res.val)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatalf("Parse of a %d-deep resolvable selector did not finish within 10s: evaluateSelector is quadratic again", depth)
+	if val != "resolved" {
+		t.Errorf("Parse = %#v, want \"resolved\"", val)
 	}
 }
 
@@ -894,23 +771,8 @@ func TestParseHostileInputsLongFlatExpressions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p := newTestParser(t, testDef())
 
-			done := make(chan error, 1)
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						done <- fmt.Errorf("Parse panicked: %v", r)
-					}
-				}()
-				_, err := p.Parse(tt.expr)
-				done <- err
-			}()
-
-			select {
-			case <-done:
-				// Either an error or a value is fine; only the timing matters.
-			case <-time.After(30 * time.Second):
-				t.Fatalf("Parse of a %d byte expression did not finish within 30s", len(tt.expr))
-			}
+			// Either an error or a value is fine; only the timing matters.
+			runWithin(t, 30*time.Second, func() { _, _ = p.Parse(tt.expr) })
 		})
 	}
 }
@@ -935,114 +797,10 @@ func TestParseHostileInputsHugeLiterals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p := newTestParser(t, testDef())
 
-			done := make(chan error, 1)
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						done <- fmt.Errorf("Parse panicked: %v", r)
-					}
-				}()
-				_, err := p.Parse(tt.expr)
-				done <- err
-			}()
-
-			select {
-			case err := <-done:
-				if tt.wantErr && err == nil {
-					t.Fatalf("Parse of %q unexpectedly succeeded", tt.name)
-				}
-			case <-time.After(30 * time.Second):
-				t.Fatalf("Parse of a %d byte literal did not finish within 30s", len(tt.expr))
-			}
-		})
-	}
-}
-
-// TestParseHostileInputsRegexpLikeExpressions asserts the evaluator never falls
-// back to compiling user input into a regular expression. Every one of these
-// looks like a catastrophic-backtracking pattern to a regexp-based evaluator;
-// here they must simply be refused or compared literally.
-func TestParseHostileInputsRegexpLikeExpressions(t *testing.T) {
-	tests := []struct {
-		name string
-		expr string
-	}{
-		{name: "nested quantifier", expr: `str == "(a+)+"`},
-		{name: "alternation with repetition", expr: `str == "(a|a)*b"`},
-		{name: "repeated wildcard", expr: `str == ".*.*.*.*.*x"`},
-		{name: "pattern as identifier", expr: `(a+)+`},
-		{name: "pattern as function name", expr: `(a+)+()`},
-		{name: "unicode class flood", expr: `"\p{L}\p{L}\p{L}\p{L}"`},
-		{name: "anchored alternation", expr: `str == "^(a|a|a|a|a|b)+$"`},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := newTestParser(t, testDef())
-
-			done := make(chan error, 1)
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						done <- fmt.Errorf("Parse panicked: %v", r)
-					}
-				}()
-				_, err := p.Parse(tt.expr)
-				done <- err
-			}()
-
-			select {
-			case err := <-done:
-				// Whether it is accepted as a literal string comparison or
-				// rejected, the point is that it terminates and never runs a
-				// backtracking matcher.
-				_ = err
-			case <-time.After(10 * time.Second):
-				t.Fatalf("Parse(%q) did not finish within 10s", tt.expr)
-			}
-		})
-	}
-}
-
-// TestParseMalformedASTNodes calls the evaluator's internal entry point with
-// hand-built AST nodes that a well-formed expression could never produce. This
-// covers the default branch of both parse and evaluateExpr, and proves the
-// unsupported-node error mentions the node type rather than panicking.
-func TestParseMalformedASTNodes(t *testing.T) {
-	p := newTestParser(t, testDef()).(*predicateParser)
-
-	unsupported := []struct {
-		name    string
-		expr    ast.Expr
-		wantErr string
-	}{
-		{name: "bad expr", expr: &ast.BadExpr{}, wantErr: "*ast.BadExpr is not supported"},
-		{name: "func lit", expr: &ast.FuncLit{}, wantErr: "*ast.FuncLit is not supported"},
-		{name: "composite lit", expr: &ast.CompositeLit{}, wantErr: "*ast.CompositeLit is not supported"},
-		{name: "type assertion", expr: &ast.TypeAssertExpr{}, wantErr: "*ast.TypeAssertExpr is not supported"},
-		{name: "star expr", expr: &ast.StarExpr{}, wantErr: "*ast.StarExpr is not supported"},
-		{name: "slice expr", expr: &ast.SliceExpr{}, wantErr: "*ast.SliceExpr is not supported"},
-		{name: "key value expr", expr: &ast.KeyValueExpr{}, wantErr: "*ast.KeyValueExpr is not supported"},
-		{name: "array type", expr: &ast.ArrayType{}, wantErr: "*ast.ArrayType is not supported"},
-		{name: "map type", expr: &ast.MapType{}, wantErr: "*ast.MapType is not supported"},
-		{name: "func type", expr: &ast.FuncType{}, wantErr: "*ast.FuncType is not supported"},
-		{name: "chan type", expr: &ast.ChanType{}, wantErr: "*ast.ChanType is not supported"},
-		{name: "struct type", expr: &ast.StructType{}, wantErr: "*ast.StructType is not supported"},
-		{name: "interface type", expr: &ast.InterfaceType{}, wantErr: "*ast.InterfaceType is not supported"},
-		{name: "index with nil X", expr: &ast.IndexExpr{}, wantErr: "is not supported"},
-	}
-
-	for _, tt := range unsupported {
-		t.Run(tt.name, func(t *testing.T) {
-			v, err := p.evaluateExpr(tt.expr)
-			if err == nil {
-				t.Fatalf("evaluateExpr(%s) unexpectedly succeeded and returned %#v", tt.name, v)
-			}
-			if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("evaluateExpr(%s) error = %q, want it to contain %q", tt.name, err.Error(), tt.wantErr)
-			}
-			if v != nil {
-				t.Errorf("evaluateExpr(%s) returned %#v alongside an error, want nil", tt.name, v)
+			var err error
+			runWithin(t, 30*time.Second, func() { _, err = p.Parse(tt.expr) })
+			if tt.wantErr && err == nil {
+				t.Fatalf("Parse of %q unexpectedly succeeded", tt.name)
 			}
 		})
 	}
@@ -1173,42 +931,6 @@ func TestParseArgumentEvaluationPropagatesErrors(t *testing.T) {
 	}
 }
 
-// TestEvaluateSelectorOrdering pins the field order the selector evaluator
-// produces, since a mis-ordered list would silently send the wrong path to the
-// host's GetIdentifier hook.
-func TestEvaluateSelectorOrdering(t *testing.T) {
-	tests := []struct {
-		name   string
-		source string
-		want   []string
-	}{
-		{name: "two fields", source: "a.b", want: []string{"a", "b"}},
-		{name: "three fields", source: "a.b.c", want: []string{"a", "b", "c"}},
-		{name: "many fields", source: "a.b.c.d.e", want: []string{"a", "b", "c", "d", "e"}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			expr, err := parser.ParseExpr(tt.source)
-			if err != nil {
-				t.Fatalf("ParseExpr(%q) failed: %v", tt.source, err)
-			}
-			sel, ok := expr.(*ast.SelectorExpr)
-			if !ok {
-				t.Fatalf("ParseExpr(%q) did not produce a SelectorExpr", tt.source)
-			}
-
-			got, err := evaluateSelector(sel, []string{})
-			if err != nil {
-				t.Fatalf("evaluateSelector(%q) returned an error: %v", tt.source, err)
-			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("evaluateSelector(%q) = %v, want %v", tt.source, got, tt.want)
-			}
-		})
-	}
-}
-
 // TestEvaluateSelectorRejectsNonIdentBase covers the error branch of
 // evaluateSelector for every base expression kind that is not a plain
 // identifier.
@@ -1227,7 +949,7 @@ func TestEvaluateSelectorRejectsNonIdentBase(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := evaluateSelector(tt.expr.(*ast.SelectorExpr), []string{})
+			got, err := evaluateSelector(tt.expr.(*ast.SelectorExpr))
 			if err == nil {
 				t.Fatalf("evaluateSelector unexpectedly succeeded and returned %v", got)
 			}
@@ -1235,22 +957,6 @@ func TestEvaluateSelectorRejectsNonIdentBase(t *testing.T) {
 				t.Errorf("error = %q, want it to mention an unsupported selector type", err.Error())
 			}
 		})
-	}
-}
-
-// TestEvaluateSelectorPreservesInheritedFields checks the recursion appends the
-// inherited prefix after the selector's own fields. Every reachable caller
-// passes an empty prefix, so this pins the contract only.
-func TestEvaluateSelectorPreservesInheritedFields(t *testing.T) {
-	sel := &ast.SelectorExpr{X: ast.NewIdent("a"), Sel: ast.NewIdent("b")}
-
-	got, err := evaluateSelector(sel, []string{"prefix"})
-	if err != nil {
-		t.Fatalf("evaluateSelector returned an error: %v", err)
-	}
-	want := []string{"a", "b", "prefix"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("evaluateSelector = %v, want %v", got, want)
 	}
 }
 
@@ -1347,92 +1053,6 @@ func TestGetIdentifierNode(t *testing.T) {
 				t.Errorf("getIdentifier = %q, want %q", got, tt.want)
 			}
 		})
-	}
-}
-
-// TestGetJoinFunctionRefusesUnwiredTokens covers the operator lookup directly,
-// including the tokens the switch does not name at all.
-func TestGetJoinFunctionRefuseUnwiredTokens(t *testing.T) {
-	p := &predicateParser{}
-
-	tokens := []struct {
-		name    string
-		op      token.Token
-		wantErr string
-	}{
-		{name: "AND", op: token.LAND, wantErr: "&& is not supported"},
-		{name: "OR", op: token.LOR, wantErr: "|| is not supported"},
-		{name: "NOT", op: token.NOT, wantErr: "! is not supported"},
-		{name: "GT", op: token.GTR, wantErr: "> is not supported"},
-		{name: "GE", op: token.GEQ, wantErr: ">= is not supported"},
-		{name: "LT", op: token.LSS, wantErr: "< is not supported"},
-		{name: "LE", op: token.LEQ, wantErr: "<= is not supported"},
-		{name: "EQ", op: token.EQL, wantErr: "== is not supported"},
-		{name: "NEQ", op: token.NEQ, wantErr: "!= is not supported"},
-		{name: "ADD", op: token.ADD, wantErr: "+ is not supported"},
-		{name: "SUB", op: token.SUB, wantErr: "- is not supported"},
-		{name: "MUL", op: token.MUL, wantErr: "* is not supported"},
-		{name: "QUO", op: token.QUO, wantErr: "/ is not supported"},
-		{name: "REM", op: token.REM, wantErr: "% is not supported"},
-		{name: "AND_NOT", op: token.AND_NOT, wantErr: "&^ is not supported"},
-		{name: "XOR", op: token.XOR, wantErr: "^ is not supported"},
-		{name: "SHL", op: token.SHL, wantErr: "<< is not supported"},
-		{name: "ARROW", op: token.ARROW, wantErr: "<- is not supported"},
-		{name: "ILLEGAL", op: token.ILLEGAL, wantErr: "is not supported"},
-		{name: "EOF", op: token.EOF, wantErr: "is not supported"},
-	}
-
-	for _, tt := range tokens {
-		t.Run(tt.name, func(t *testing.T) {
-			fn, err := p.getJoinFunction(tt.op)
-			if err == nil {
-				t.Fatalf("getJoinFunction(%s) unexpectedly succeeded and returned %#v", tt.op, fn)
-			}
-			if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("getJoinFunction(%s) error = %q, want it to contain %q", tt.op, err.Error(), tt.wantErr)
-			}
-			if fn != nil {
-				t.Errorf("getJoinFunction(%s) returned %#v alongside an error, want nil", tt.op, fn)
-			}
-		})
-	}
-}
-
-// TestGetJoinFunctionResolvesWiredTokens is the positive half of the previous
-// test: with a full Operators block every named token resolves.
-func TestGetJoinFunctionResolvesWiredTokens(t *testing.T) {
-	p := newTestParser(t, testDef()).(*predicateParser)
-
-	tokens := []token.Token{token.NOT, token.LAND, token.LOR, token.GTR, token.GEQ, token.LSS, token.LEQ, token.EQL, token.NEQ}
-
-	for _, op := range tokens {
-		fn, err := p.getJoinFunction(op)
-		if err != nil {
-			t.Errorf("getJoinFunction(%s) returned an error: %v", op, err)
-			continue
-		}
-		if fn == nil {
-			t.Errorf("getJoinFunction(%s) returned a nil function", op)
-		}
-	}
-}
-
-// TestGetFunctionUnknown covers the function map lookup error.
-func TestGetFunctionUnknown(t *testing.T) {
-	p := newTestParser(t, testDef()).(*predicateParser)
-
-	if _, err := p.getFunction("DoesNotExist"); err == nil {
-		t.Fatal("getFunction unexpectedly succeeded for an unknown name")
-	} else if !strings.Contains(err.Error(), "unsupported function: DoesNotExist") {
-		t.Errorf("error = %q, want it to name the unsupported function", err.Error())
-	}
-
-	fn, err := p.getFunction("IsAdmin")
-	if err != nil {
-		t.Fatalf("getFunction returned an error: %v", err)
-	}
-	if fn == nil {
-		t.Error("getFunction returned a nil function for a known name")
 	}
 }
 

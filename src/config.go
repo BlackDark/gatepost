@@ -45,9 +45,7 @@ func CreateConfig() *config.Config {
 			RevokeTokensOnLogoutBool:  true,
 			OidcTimeoutSeconds:        30,
 		},
-		// Note: It looks like we're not allowed to specify a default value for arrays here.
-		// Maybe a traefik bug. So I've moved this to the New() method.
-		// Scopes:                []string{"openid", "profile", "email"},
+		// Traefik does not seem to accept array defaults here, so New() sets Scopes.
 		CallbackUri:           "/oidc/callback",
 		LogoutUri:             "/logout",
 		FrontChannelLogoutUri: "/frontchannel-logout",
@@ -194,7 +192,6 @@ func New(uctx context.Context, next http.Handler, cfg *config.Config, name strin
 		return nil, errors.New("you can only use an inline CABundle OR CABundleFile, not both")
 	}
 
-	// Specify default scopes if not provided
 	if len(cfg.Scopes) == 0 {
 		cfg.Scopes = []string{"openid", "profile", "email"}
 	}
@@ -222,7 +219,7 @@ func New(uctx context.Context, next http.Handler, cfg *config.Config, name strin
 	}
 
 	// Reject an unusable verification_token here instead of letting every single login callback
-	// hit the default branch of the switch in handleCallback.
+	// hit the default branch of the switch in validateCallbackToken.
 	switch cfg.Provider.TokenValidation {
 	case "AccessToken", "IdToken", "Introspection":
 	default:
@@ -251,10 +248,7 @@ func New(uctx context.Context, next http.Handler, cfg *config.Config, name strin
 		}
 	}
 
-	if cfg.Provider.OidcTimeoutSeconds < 0 {
-		cfg.Provider.OidcTimeoutSeconds = 30
-	}
-	if cfg.Provider.OidcTimeoutSeconds == 0 {
+	if cfg.Provider.OidcTimeoutSeconds <= 0 {
 		cfg.Provider.OidcTimeoutSeconds = 30
 	}
 
@@ -322,7 +316,6 @@ func New(uctx context.Context, next http.Handler, cfg *config.Config, name strin
 	}
 
 	if caBundleData != nil {
-		// Append our cert to the system pool
 		if ok := rootCAs.AppendCertsFromPEM(caBundleData); !ok {
 			logger.Log(logging.LevelWarn, "Failed to append CA bundle. Using system certificates only.")
 		}

@@ -23,24 +23,7 @@ func (toa *Gatepost) getSessionForRequest(req *http.Request) (*session.SessionSt
 				authHeader = strings.TrimPrefix(authHeader, "Bearer ")
 			}
 
-			toa.logger.Log(logging.LevelDebug, "Custom AuthorizationHeader is present on the request and will be used.")
-
-			session := &session.SessionState{
-				Id:          "AuthorizationHeader",
-				AccessToken: authHeader,
-			}
-
-			ok, claims, err := toa.validateToken(session)
-
-			if ok {
-				return session, false, claims, err
-			}
-			// err may be nil while ok is false: Introspection reports an inactive token
-			// with a nil error. Synthesise one instead of dereferencing it.
-			if err == nil {
-				err = errors.New("token is not valid")
-			}
-			return nil, false, nil, fmt.Errorf("failed to validate token from AuthorizationHeader: %s", err.Error())
+			return toa.getSessionFromToken("AuthorizationHeader", authHeader)
 		}
 	}
 
@@ -48,24 +31,7 @@ func (toa *Gatepost) getSessionForRequest(req *http.Request) (*session.SessionSt
 		authCookie, err := req.Cookie(toa.Config.AuthorizationCookie.Name)
 
 		if authCookie != nil && err == nil && authCookie.Value != "" {
-			toa.logger.Log(logging.LevelDebug, "Custom AuthorizationCookie is present on the request and will be used.")
-
-			session := &session.SessionState{
-				Id:          "AuthorizationCookie",
-				AccessToken: authCookie.Value,
-			}
-
-			ok, claims, err := toa.validateToken(session)
-
-			if ok {
-				return session, false, claims, err
-			}
-			// err may be nil while ok is false: Introspection reports an inactive token
-			// with a nil error. Synthesise one instead of dereferencing it.
-			if err == nil {
-				err = errors.New("token is not valid")
-			}
-			return nil, false, nil, fmt.Errorf("failed to validate token from AuthorizationCookie: %s", err.Error())
+			return toa.getSessionFromToken("AuthorizationCookie", authCookie.Value)
 		}
 	}
 
@@ -92,6 +58,29 @@ func (toa *Gatepost) getSessionForRequest(req *http.Request) (*session.SessionSt
 	}
 
 	return session, updatedSession != nil, claims, nil
+}
+
+// getSessionFromToken validates a token the client sent directly. source names where
+// it came from and doubles as the id of the resulting pseudo-session.
+func (toa *Gatepost) getSessionFromToken(source string, token string) (*session.SessionState, bool, map[string]interface{}, error) {
+	toa.logger.Log(logging.LevelDebug, "Custom %s is present on the request and will be used.", source)
+
+	session := &session.SessionState{
+		Id:          source,
+		AccessToken: token,
+	}
+
+	ok, claims, err := toa.validateToken(session)
+
+	if ok {
+		return session, false, claims, err
+	}
+	// err may be nil while ok is false: Introspection reports an inactive token
+	// with a nil error. Synthesise one instead of dereferencing it.
+	if err == nil {
+		err = errors.New("token is not valid")
+	}
+	return nil, false, nil, fmt.Errorf("failed to validate token from %s: %s", source, err.Error())
 }
 
 func validateSessionTicket(toa *Gatepost, sessionTicket string) (*session.SessionState, map[string]interface{}, *session.SessionState, error) {

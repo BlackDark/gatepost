@@ -65,10 +65,6 @@ type EcdsaKey struct {
 	key *ecdsa.PublicKey
 }
 
-func (h *JwksHandler) EnsureLoaded(logger *logging.Logger, httpClient *http.Client, forceReload bool) error {
-	return h.EnsureLoadedContext(context.Background(), logger, httpClient, forceReload)
-}
-
 func (h *JwksHandler) EnsureLoadedContext(ctx context.Context, logger *logging.Logger, httpClient *http.Client, forceReload bool) error {
 	if logger == nil {
 		logger = logging.CreateLogger(logging.LevelInfo)
@@ -149,10 +145,6 @@ func (h *JwksHandler) needsReload(now time.Time, forceReload bool) bool {
 // hasKeys must be called while holding Lock (read or write).
 func (h *JwksHandler) hasKeys() bool {
 	return len(h.RsaKeys) > 0 || len(h.EcdsaKeys) > 0
-}
-
-func (h *JwksHandler) loadKeys(httpClient *http.Client) error {
-	return h.loadKeysContext(context.Background(), httpClient)
 }
 
 func (h *JwksHandler) loadKeysContext(ctx context.Context, httpClient *http.Client) error {
