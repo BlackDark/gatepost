@@ -32,21 +32,12 @@ func main() {
 		listenAddr = ":9002"
 	}
 
-	allow := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-		for name, values := range req.Header {
-			for _, v := range values {
-				rw.Header().Add(name, v)
-			}
-		}
-		rw.WriteHeader(http.StatusOK)
-	})
-
 	ctx := context.Background()
 	router := newHostRouter()
 	factory := handlerFactory(src.New)
 	var reloadMu sync.Mutex
 
-	if err := reloadFromFile(ctx, router, configPath, allow, factory); err != nil {
+	if err := reloadFromFile(ctx, router, configPath, http.HandlerFunc(echoHeaders), factory); err != nil {
 		fmt.Fprintf(os.Stderr, "gatepost-extauthz: config error: %v\n", err)
 		os.Exit(1)
 	}
@@ -59,7 +50,7 @@ func main() {
 	}
 
 	reload := func() {
-		doReload(ctx, &reloadMu, router, configPath, allow, factory)
+		doReload(ctx, &reloadMu, router, configPath, http.HandlerFunc(echoHeaders), factory)
 	}
 	go watchConfig(ctx, configPath, parseSecretWatchDirs(os.Getenv("SECRET_WATCH_DIRS")), reload)
 	go watchSIGHUP(ctx, reload)
@@ -89,6 +80,15 @@ func main() {
 		fmt.Fprintf(os.Stderr, "gatepost-extauthz: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func echoHeaders(rw http.ResponseWriter, req *http.Request) {
+	for name, values := range req.Header {
+		for _, v := range values {
+			rw.Header().Add(name, v)
+		}
+	}
+	rw.WriteHeader(http.StatusOK)
 }
 
 // forwardedRequest rewrites the request from the X-Forwarded-Method/Proto/Host/Uri
