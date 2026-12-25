@@ -47,7 +47,6 @@ func setChunkedCookies(config *config.Config, rw http.ResponseWriter, cookieName
 	baseCookie := createSessionCookie(config)
 	baseCookie.Name = cookieName
 
-	// Set the cookie
 	if len(cookieChunks) == 1 {
 		c := baseCookie
 		c.Value = cookieValue

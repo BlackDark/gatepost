@@ -130,7 +130,6 @@ func TestReadChunkedCookieWithIncompleteChunks(t *testing.T) {
 
 	cookieValue, err := readChunkedCookie(req, "Gatepost.Session")
 
-	// readChunkedCookie should fail
 	if err == nil || cookieValue != "" {
 		t.Fail()
 	}
@@ -157,7 +156,6 @@ func TestReadChunkedCookieWithNoCount(t *testing.T) {
 
 	cookieValue, err := readChunkedCookie(req, "Gatepost.Session")
 
-	// readChunkedCookie should fail
 	if err == nil || cookieValue != "" {
 		t.Fail()
 	}
