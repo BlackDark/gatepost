@@ -530,9 +530,8 @@ func hasDotSegments(path string) bool {
 
 // Per session id, when this process last emitted a session ticket.
 type sessionWriteTracker struct {
-	lock  sync.Mutex
-	last  map[string]time.Time
-	count int
+	lock sync.Mutex
+	last map[string]time.Time
 }
 
 // Dropping the whole map when full is safe: a missing entry only means writing
@@ -551,17 +550,12 @@ func (t *sessionWriteTracker) mark(sessionId string) {
 	t.lock.Lock()
 	defer t.lock.Unlock()
 
-	if t.last == nil {
+	_, tracked := t.last[sessionId]
+	if t.last == nil || (!tracked && len(t.last) >= maxTrackedSessions) {
 		t.last = make(map[string]time.Time)
-	}
-
-	if t.count >= maxTrackedSessions {
-		t.last = make(map[string]time.Time)
-		t.count = 0
 	}
 
 	t.last[sessionId] = time.Now()
-	t.count++
 }
 
 // LastUsedAt only survives when the ticket is rewritten. To avoid a Set-Cookie

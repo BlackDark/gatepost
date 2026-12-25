@@ -56,12 +56,34 @@ func TestBuildHTTPRequest_ReconstructsFromAttributes(t *testing.T) {
 	if got := httpReq.Header.Get("Cookie"); got != "a=1" {
 		t.Fatalf("Cookie=%q", got)
 	}
-	if got := httpReq.Header.Values("X-Custom"); len(got) != 2 || got[0] != "v1" || got[1] != "v2" {
-		t.Fatalf("X-Custom=%v", got)
+	if got := httpReq.Header.Values("X-Custom"); len(got) != 1 || got[0] != "v1,v2" {
+		t.Fatalf("X-Custom=%q", got)
 	}
 	// pseudo-headers must not leak into the reconstructed request headers
 	if httpReq.Header.Get(":method") != "" {
 		t.Fatal("pseudo-header :method leaked into headers")
+	}
+}
+
+func TestBuildHTTPRequest_KeepsCommasInValues(t *testing.T) {
+	headers := map[string]string{
+		"user-agent":        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)",
+		"if-modified-since": "Wed, 21 Oct 2015 07:28:00 GMT",
+		"cookie":            "prefs=a,b; theme=dark",
+	}
+
+	httpReq, err := buildHTTPRequest(context.Background(), newCheckRequest("GET", "https", "app.example.com", "/", headers))
+	if err != nil {
+		t.Fatalf("buildHTTPRequest: %v", err)
+	}
+
+	for name, want := range headers {
+		if got := httpReq.Header.Values(name); len(got) != 1 || got[0] != want {
+			t.Errorf("%s=%q, want one value %q", name, got, want)
+		}
+	}
+	if cookie, err := httpReq.Cookie("prefs"); err != nil || cookie.Value != "a,b" {
+		t.Errorf("prefs cookie=%v, %v", cookie, err)
 	}
 }
 
@@ -165,6 +187,39 @@ func TestCheck_InvalidRequestReturnsBadRequest(t *testing.T) {
 	}
 	if got := denied.DeniedResponse.GetStatus().GetCode(); int32(got) != http.StatusBadRequest {
 		t.Fatalf("status=%v want 400", got)
+	}
+}
+
+// TestCheck_AllowThroughRealAllowStub exercises the actual "allow" handler
+// used in main.go (copies req.Header, mutated by attachHeaders, onto the
+// ResponseWriter) through the gRPC Check() path, not a hand-rolled stub.
+func TestCheck_AllowThroughRealAllowStub(t *testing.T) {
+	// Simulates what Gatepost.ServeHTTP does before calling next on
+	// an authorized public route: it mutates req.Header via attachHeaders,
+	// then invokes next.ServeHTTP(rw, req) with the same req.
+	wrapped := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Auth-Sub", "user-123")
+		echoHeaders(rw, r)
+	})
+
+	srv := &grpcAuthServer{next: wrapped}
+	resp, err := srv.Check(context.Background(), newCheckRequest("GET", "https", "app.example.com", "/", nil))
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+
+	ok, isOk := resp.GetHttpResponse().(*authv3.CheckResponse_OkResponse)
+	if !isOk {
+		t.Fatalf("expected OkResponse, got %T", resp.GetHttpResponse())
+	}
+	found := false
+	for _, h := range ok.OkResponse.GetHeaders() {
+		if h.GetHeader().GetKey() == "X-Auth-Sub" && h.GetHeader().GetValue() == "user-123" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("X-Auth-Sub missing: %+v", ok.OkResponse.GetHeaders())
 	}
 }
 
