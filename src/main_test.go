@@ -1786,3 +1786,22 @@ func TestHandleCallback_AllowsConfiguredDefaultWithAllowlist(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionWriteTrackerCountsSessionsNotWrites(t *testing.T) {
+	tracker := &sessionWriteTracker{}
+	tracker.mark("idle")
+	for i := 0; i <= maxTrackedSessions; i++ {
+		tracker.mark("busy")
+	}
+	if _, ok := tracker.lastWrite("idle"); !ok {
+		t.Fatal("writes of one session evicted another session")
+	}
+
+	for i := 0; len(tracker.last) < maxTrackedSessions; i++ {
+		tracker.mark(fmt.Sprintf("session-%d", i))
+	}
+	tracker.mark("one-too-many")
+	if got := len(tracker.last); got != 1 {
+		t.Fatalf("tracked sessions = %d, want the full map dropped", got)
+	}
+}
