@@ -122,9 +122,9 @@ func buildHTTPRequest(ctx context.Context, req *authv3.CheckRequest) (*http.Requ
 		if key == ":authority" || key == ":method" || key == ":path" || key == ":scheme" {
 			continue
 		}
-		for _, v := range strings.Split(value, ",") {
-			httpReq.Header.Add(key, strings.TrimSpace(v))
-		}
+		// The gateway already joined repeated headers. Splitting on commas would
+		// also cut single values such as User-Agent, dates and cookies.
+		httpReq.Header.Set(key, value)
 	}
 
 	return httpReq, nil
