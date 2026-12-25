@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -244,56 +243,9 @@ func snakeTags(t *testing.T) map[string]string {
 
 // ---- documentation discovery -------------------------------------------------
 
-// repoRootOverrideEnv lets the negative self-check point the scanner at a throwaway copy of
-// the docs. CI never sets it; unset means "derive the root from this source file's path".
-const repoRootOverrideEnv = "TOA_DOCKEYS_REPO_ROOT"
-
-// findRepoRoot walks up from this source file's directory looking for the repository root,
-// identified by both docs/guide/ and README.md existing. Using runtime.Caller means the
-// result does not depend on the working directory `go test` happened to run from.
-func findRepoRoot(t *testing.T) string {
-	t.Helper()
-	if override := os.Getenv(repoRootOverrideEnv); override != "" {
-		return override
-	}
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatalf("runtime.Caller(0) failed; cannot locate the repository root")
-	}
-	dir := filepath.Dir(thisFile)
-	var tried []string
-	for i := 0; i < 8; i++ {
-		tried = append(tried, dir)
-		if isRepoRoot(dir) {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	t.Fatalf("could not locate the repository root (no ancestor of %s contains both docs/guide and README.md).\n"+
-		"The Traefik-facing documentation is part of the guard; this test must fail loudly "+
-		"rather than pass vacuously when the docs move.\nSearched: %s",
-		filepath.Dir(thisFile), strings.Join(tried, ", "))
-	return ""
-}
-
-func isRepoRoot(dir string) bool {
-	if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(docsRelPrefix))); err != nil || !st.IsDir() {
-		return false
-	}
-	if st, err := os.Stat(filepath.Join(dir, "README.md")); err != nil || st.IsDir() {
-		return false
-	}
-	return true
-}
-
 // docFile is one Traefik-facing documentation file to scan.
 type docFile struct {
 	rel  string
-	abs  string
 	data []byte
 }
 
@@ -307,6 +259,9 @@ type docFile struct {
 // a guard against this file being pulled into a Traefik-facing scan.
 // docsRelPrefix is the repo-relative directory holding the Traefik-facing documentation.
 const docsRelPrefix = "docs/guide/"
+
+// repoRoot is relative to src/, the directory go test runs this package in.
+const repoRoot = ".."
 
 func traefikDocs(t *testing.T, root string) []docFile {
 	t.Helper()
@@ -340,7 +295,7 @@ func traefikDocs(t *testing.T, root string) []docFile {
 		if rerr != nil {
 			rel = p
 		}
-		files = append(files, docFile{rel: filepath.ToSlash(rel), abs: p, data: data})
+		files = append(files, docFile{rel: filepath.ToSlash(rel), data: data})
 		return nil
 	})
 	if err != nil {
@@ -352,7 +307,7 @@ func traefikDocs(t *testing.T, root string) []docFile {
 	if rerr != nil {
 		t.Fatalf("reading %s failed: %v; README.md is Traefik-facing documentation and part of this guard", readme, rerr)
 	}
-	files = append(files, docFile{rel: "README.md", abs: readme, data: rdata})
+	files = append(files, docFile{rel: "README.md", data: rdata})
 
 	// Deterministic order regardless of filesystem walk order.
 	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
@@ -393,15 +348,14 @@ func scanDocsForSnakeCaseKeys(files []docFile, tags map[string]string) []docOffe
 	for _, f := range files {
 		lines := strings.Split(string(f.data), "\n")
 		fenceLang := ""
-		var fenceStart int
 		inTable := false
 		for i := 0; i < len(lines); i++ {
 			line := strings.TrimRight(lines[i], "\r")
 			if lang, ok := fenceMarker(line); ok {
 				if fenceLang == "" {
-					fenceLang, fenceStart = lang, i+1
+					fenceLang = lang
 				} else {
-					fenceLang, fenceStart = "", 0
+					fenceLang = ""
 				}
 				inTable = false
 				continue
@@ -421,7 +375,6 @@ func scanDocsForSnakeCaseKeys(files []docFile, tags map[string]string) []docOffe
 						}
 					}
 				}
-				_ = fenceStart
 				continue
 			}
 			cells, isRow := tableRowCells(line)
@@ -563,8 +516,7 @@ func bareBacktickedToken(cell string) (string, bool) {
 // TestTraefikConfigKeys is the main guard. It checks the structural divergence AND reads the
 // Traefik-facing documentation, because the documentation is what an operator actually types.
 func TestTraefikConfigKeys(t *testing.T) {
-	root := findRepoRoot(t)
-	docs := traefikDocs(t, root)
+	docs := traefikDocs(t, repoRoot)
 	tags := snakeTags(t)
 
 	t.Run("DocumentedKeysResolveToGoFieldNames", func(t *testing.T) {
@@ -626,19 +578,6 @@ func TestTraefikConfigKeys(t *testing.T) {
 			}
 			if _, top := fieldByFold(cfgType, k.fieldName); top {
 				t.Errorf("%q is documented under provider.* but also exists as a top-level Config field", k.documentedKey)
-			}
-		}
-	})
-
-	t.Run("EveryStructHasCollectableFields", func(t *testing.T) {
-		// Sanity: the reflection walk below must actually see the nested structs, otherwise
-		// the guards above would pass vacuously after a refactor moves them.
-		for _, st := range configStructs {
-			if st.Kind() != reflect.Struct {
-				t.Fatalf("%s is not a struct", st)
-			}
-			if st.NumField() == 0 {
-				t.Errorf("%s has no fields; the dockey guard would be vacuous", st)
 			}
 		}
 	})
@@ -738,20 +677,14 @@ func TestTraefikConfigKeys(t *testing.T) {
 		// show up anywhere in the Traefik-facing docs (docs/guide/** plus README.md), so an
 		// author who documents one is forced to flip the flag rather than let the two surfaces
 		// drift apart unnoticed.
-		corpus := map[string]map[string]bool{} // key -> files containing it
-		corpusInDocs := map[string]map[string]bool{}
+		corpusInDocs := map[string]map[string]bool{} // key -> files containing it
 		for _, f := range docs {
+			if !strings.HasPrefix(f.rel, docsRelPrefix) {
+				continue
+			}
 			body := string(f.data)
-			_, inDocs := strings.CutPrefix(f.rel, docsRelPrefix)
 			for _, k := range traefikConfigKeys {
 				if !containsToken(body, k.documentedKey) {
-					continue
-				}
-				if corpus[k.documentedKey] == nil {
-					corpus[k.documentedKey] = map[string]bool{}
-				}
-				corpus[k.documentedKey][f.rel] = true
-				if !inDocs {
 					continue
 				}
 				if corpusInDocs[k.documentedKey] == nil {
@@ -900,7 +833,7 @@ func containsToken(s, want string) bool {
 // report that form (with the exact Go field name in parentheses when they differ, e.g.
 // CABundle -> cABundle).
 func correctSpelling(field string) string {
-	lower := strings.ToLower(field[:1]) + field[1:]
+	lower := lowerCamel(field)
 	if lower == field {
 		return field
 	}

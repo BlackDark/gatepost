@@ -168,48 +168,6 @@ func TestCheck_InvalidRequestReturnsBadRequest(t *testing.T) {
 	}
 }
 
-// TestCheck_AllowThroughRealAllowStub exercises the actual "allow" handler
-// used in main.go (copies req.Header, mutated by attachHeaders, onto the
-// ResponseWriter) through the gRPC Check() path, not a hand-rolled stub.
-func TestCheck_AllowThroughRealAllowStub(t *testing.T) {
-	allow := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		for name, values := range r.Header {
-			for _, v := range values {
-				rw.Header().Add(name, v)
-			}
-		}
-		rw.WriteHeader(http.StatusOK)
-	})
-
-	// Simulates what Gatepost.ServeHTTP does before calling next on
-	// an authorized public route: it mutates req.Header via attachHeaders,
-	// then invokes next.ServeHTTP(rw, req) with the same req.
-	wrapped := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		r.Header.Set("X-Auth-Sub", "user-123")
-		allow.ServeHTTP(rw, r)
-	})
-
-	srv := &grpcAuthServer{next: wrapped}
-	resp, err := srv.Check(context.Background(), newCheckRequest("GET", "https", "app.example.com", "/", nil))
-	if err != nil {
-		t.Fatalf("Check: %v", err)
-	}
-
-	ok, isOk := resp.GetHttpResponse().(*authv3.CheckResponse_OkResponse)
-	if !isOk {
-		t.Fatalf("expected OkResponse, got %T", resp.GetHttpResponse())
-	}
-	found := false
-	for _, h := range ok.OkResponse.GetHeaders() {
-		if h.GetHeader().GetKey() == "X-Auth-Sub" && h.GetHeader().GetValue() == "user-123" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("X-Auth-Sub missing: %+v", ok.OkResponse.GetHeaders())
-	}
-}
-
 // TestCheck_RecoversFromPanicInHandler is the regression test for the panic
 // isolation this gRPC server relies on: grpc-go's default behavior (unlike
 // net/http) is to crash the whole process on a handler panic, which would

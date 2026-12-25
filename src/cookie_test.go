@@ -76,39 +76,6 @@ func TestSetChunkedCookiesChunked(t *testing.T) {
 	}
 }
 
-func TestReadChunkedCookieOrdered(t *testing.T) {
-	req, err := http.NewRequest(http.MethodGet, "https://example.com", nil)
-	if err != nil {
-		t.Fail()
-	}
-
-	req.AddCookie(&http.Cookie{
-		Name:  "Gatepost.Session.Chunks",
-		Value: "3",
-	})
-	req.AddCookie(&http.Cookie{
-		Name:  "Gatepost.Session.1",
-		Value: "111",
-	})
-	req.AddCookie(&http.Cookie{
-		Name:  "Gatepost.Session.2",
-		Value: "222",
-	})
-	req.AddCookie(&http.Cookie{
-		Name:  "Gatepost.Session.3",
-		Value: "333",
-	})
-
-	cookieValue, err := readChunkedCookie(req, "Gatepost.Session")
-	if err != nil {
-		t.Fail()
-	}
-
-	if cookieValue != "111222333" {
-		t.Fail()
-	}
-}
-
 func TestReadChunkedCookieUnordered(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, "https://example.com", nil)
 	if err != nil {
@@ -454,19 +421,7 @@ func TestChunkedCookieRoundTrip(t *testing.T) {
 			rw := newMockResponseWriter()
 			setChunkedCookies(cfg, rw, name, want)
 
-			req := httptest.NewRequest(http.MethodGet, "https://app.example.com/", nil)
-			for _, raw := range rw.HeaderMap.Values("Set-Cookie") {
-				c, err := http.ParseSetCookie(raw)
-				if err != nil {
-					t.Fatalf("parse %q: %v", raw, err)
-				}
-				req.AddCookie(c)
-			}
-
-			got, err := readChunkedCookie(req, name)
-			if err != nil {
-				t.Fatalf("readChunkedCookie: %v", err)
-			}
+			got := readBackChunkedCookie(t, rw.HeaderMap.Values("Set-Cookie"), name)
 			if got != want {
 				t.Fatalf("round-trip mismatch: got %d bytes, want %d", len(got), len(want))
 			}

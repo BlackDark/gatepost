@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -140,13 +141,10 @@ func TestRevokeToken_PostsRefreshTokenWithClientSecret(t *testing.T) {
 	toa := newErrorBodyTestAuth(t)
 
 	var got url.Values
-	var gotBasicAuth bool
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		got = r.PostForm
-		_, _, ok := r.BasicAuth()
-		gotBasicAuth = ok
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -167,7 +165,6 @@ func TestRevokeToken_PostsRefreshTokenWithClientSecret(t *testing.T) {
 	if got.Get("client_secret") != toa.Config.Provider.ClientSecret {
 		t.Fatal("client_secret must be sent")
 	}
-	_ = gotBasicAuth
 }
 
 func TestRevokeToken_NoOpCases(t *testing.T) {
@@ -248,7 +245,7 @@ func TestAuthTimeIsFresh(t *testing.T) {
 }
 
 func TestAuthTimeFromClaims_JSONNumber(t *testing.T) {
-	claims := map[string]any{"auth_time": float64(1700000000)}
+	claims := map[string]any{"auth_time": json.Number("1700000000")}
 
 	got, ok := authTimeFromClaims(claims)
 	if !ok || got.Unix() != 1700000000 {
