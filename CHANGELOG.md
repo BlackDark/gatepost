@@ -12,6 +12,24 @@ during the fork are not enumerated.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.8](https://github.com/BlackDark/gatepost/compare/v0.1.7...v0.1.8) (2026-12-25)
+
+
+### Bug Fixes
+
+* **extauthz:** keep commas in request header values ([#106](https://github.com/BlackDark/gatepost/issues/106)) ([e5e281c](https://github.com/BlackDark/gatepost/commit/e5e281c6772d162b68dcd49aad542c729b3db825))
+* **session:** count sessions, not writes, in the write tracker ([#107](https://github.com/BlackDark/gatepost/issues/107)) ([fee7105](https://github.com/BlackDark/gatepost/commit/fee71052a808530b6e61529b6d0c693060371e68))
+
+
+### Refactoring
+
+* remove dead code and redundant tests ([#105](https://github.com/BlackDark/gatepost/issues/105)) ([852b621](https://github.com/BlackDark/gatepost/commit/852b6211b86e8c93708ed5b43388717753f4996b))
+
+
+### Documentation
+
+* fix broken examples, drop finished plans, remove redundant comments ([#103](https://github.com/BlackDark/gatepost/issues/103)) ([e4c974e](https://github.com/BlackDark/gatepost/commit/e4c974e80c5f3395fbf7a5c6f767eefc2302c36a))
+
 ## [0.1.7](https://github.com/BlackDark/gatepost/compare/v0.1.6...v0.1.7) (2026-12-20)
 
 
