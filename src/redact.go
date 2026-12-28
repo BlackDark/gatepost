@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 )
 
@@ -37,11 +38,20 @@ func capIdcErrorBody(toa *Gatepost, body []byte, sentSecrets ...string) string {
 
 	text := redactSecrets(string(body), truncated, secrets)
 	text = secretValuePattern.ReplaceAllString(text, "${1}"+redactedPlaceholder)
+	text = strings.Map(controlToSpace, text)
 	if truncated {
 		text += "...(truncated)"
 	}
 
 	return text
+}
+
+// controlToSpace keeps a provider from starting a new log line.
+func controlToSpace(char rune) rune {
+	if unicode.IsControl(char) || char == '\u2028' || char == '\u2029' {
+		return ' '
+	}
+	return char
 }
 
 // redactSecrets replaces every occurrence of the secrets in text. All matches are found
@@ -88,14 +98,6 @@ type secretPosition struct{ textAt, matched int }
 // An escape character can be literal or encoded, so both readings are followed. seen is
 // shared by all starts: a position that an earlier start reached adds nothing to redact.
 func matchSecret(text string, start int, truncated bool, secret string, seen map[secretPosition]bool) int {
-	rest := text[start:]
-	if strings.HasPrefix(rest, secret) {
-		return start + len(secret)
-	}
-	if truncated && strings.HasPrefix(secret, rest) {
-		return len(text)
-	}
-
 	end := 0
 	pending := []secretPosition{{textAt: start}}
 	for len(pending) > 0 {
@@ -125,7 +127,7 @@ func matchSecret(text string, start int, truncated bool, secret string, seen map
 			decoded, size := decodeEscape(text[at.textAt:])
 			if size > 0 && strings.HasPrefix(secret[at.matched:], decoded) {
 				pending = append(pending, secretPosition{at.textAt + size, at.matched + len(decoded)})
-			} else if truncated && len(text)-at.textAt < longestEscape {
+			} else if truncated && isCutEscape(text[at.textAt:]) {
 				return len(text)
 			}
 		}
@@ -136,6 +138,24 @@ func matchSecret(text string, start int, truncated bool, secret string, seen map
 	}
 
 	return end
+}
+
+// isCutEscape reports whether text is the start of an escape that needs more bytes.
+func isCutEscape(text string) bool {
+	if text[0] == '%' {
+		return len(text) < 3
+	}
+	if len(text) < 2 {
+		return true
+	}
+	if text[1] != 'u' {
+		return false
+	}
+	if len(text) < 6 {
+		return true
+	}
+	unit, ok := decodeUTF16Unit(text)
+	return ok && utf16.IsSurrogate(unit) && len(text) < longestEscape
 }
 
 // decodeEscape decodes the percent or JSON escape at the start of text and returns its

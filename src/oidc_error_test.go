@@ -457,13 +457,15 @@ func TestGetUserInfo_RedirectNeverLeavesHTTPS(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("/final", userInfo)
 	mux.Handle("/to-https", http.RedirectHandler("/final", http.StatusTemporaryRedirect))
+	mux.Handle("/to-https-then-http", http.RedirectHandler("/to-http", http.StatusTemporaryRedirect))
 	mux.Handle("/to-http", http.RedirectHandler(plain.URL, http.StatusTemporaryRedirect))
 	provider := httptest.NewTLSServer(mux)
 	defer provider.Close()
 
 	for path, want := range map[string]string{
-		"/to-https": "Bearer " + accessToken,
-		"/to-http":  "",
+		"/to-https":           "Bearer " + accessToken,
+		"/to-http":            "",
+		"/to-https-then-http": "",
 	} {
 		t.Run(path, func(t *testing.T) {
 			received.Store("")
@@ -604,22 +606,26 @@ func TestCapIdcErrorBody_RedactsEveryEchoedForm(t *testing.T) {
 		secrets []string
 		want    string
 	}{
-		"shorter secret first":          {"token abcdef.", []string{"abc", "abcdef"}, "token [REDACTED]."},
-		"partly overlapping secrets":    {"token abcdef.", []string{"abcd", "cdef"}, "token [REDACTED]."},
-		"JSON short escapes":            {`x\ty\nz\"."`, []string{"x\ty\nz\""}, `[REDACTED]."`},
-		"JSON surrogate pair":           {`s\ud83d\uDE00e.`, []string{"s\U0001F600e"}, "[REDACTED]."},
-		"JSON escaped non-ASCII":        {`s\u00e9e.`, []string{"s\u00e9e"}, "[REDACTED]."},
-		"percent-encoded non-ASCII":     {"s%c3%A9e.", []string{"s\u00e9e"}, "[REDACTED]."},
-		"plus in a form-encoded secret": {"a+b%2Bc.", []string{"a b+c"}, "[REDACTED]."},
-		"literal escape characters":     {`a\tb%41c.`, []string{`a\tb%41c`}, "[REDACTED]."},
-		"literal repeated backslashes":  {`a\\b.`, []string{`a\\b`}, "[REDACTED]."},
-		"literal escape after decoded":  {`a\/%25x.`, []string{"a/%25x"}, "[REDACTED]."},
-		"decoded escape after literal":  {`%25a%2525b.`, []string{"%25a%25b"}, "[REDACTED]."},
-		"literal percent then cut":      {padding + "a%25xyz", []string{"a%x"}, padding + "[REDACTED]...(truncated)"},
-		"unrelated text":                {"invalid_grant 100% a+b", []string{"a b c", "xyz"}, "invalid_grant 100% a+b"},
-		"secret cut by truncation":      {padding + "abcdef", []string{"abcdef"}, padding + "[REDACTED]...(truncated)"},
-		"escape cut by truncation":      {padding + "ab%2Fdef", []string{"ab/def"}, padding + "[REDACTED]...(truncated)"},
-		"much longer secret":            {"code " + strings.Repeat("a", 5000), []string{strings.Repeat("a", 1<<20)}, "code [REDACTED]...(truncated)"},
+		"shorter secret first":             {"token abcdef.", []string{"abc", "abcdef"}, "token [REDACTED]."},
+		"partly overlapping secrets":       {"token abcdef.", []string{"abcd", "cdef"}, "token [REDACTED]."},
+		"JSON short escapes":               {`x\ty\nz\"."`, []string{"x\ty\nz\""}, `[REDACTED]."`},
+		"JSON surrogate pair":              {`s\ud83d\uDE00e.`, []string{"s\U0001F600e"}, "[REDACTED]."},
+		"JSON escaped non-ASCII":           {`s\u00e9e.`, []string{"s\u00e9e"}, "[REDACTED]."},
+		"percent-encoded non-ASCII":        {"s%c3%A9e.", []string{"s\u00e9e"}, "[REDACTED]."},
+		"plus in a form-encoded secret":    {"a+b%2Bc.", []string{"a b+c"}, "[REDACTED]."},
+		"literal escape characters":        {`a\tb%41c.`, []string{`a\tb%41c`}, "[REDACTED]."},
+		"literal repeated backslashes":     {`a\\b.`, []string{`a\\b`}, "[REDACTED]."},
+		"literal escape after decoded":     {`a\/%25x.`, []string{"a/%25x"}, "[REDACTED]."},
+		"decoded escape after literal":     {`%25a%2525b.`, []string{"%25a%25b"}, "[REDACTED]."},
+		"literal percent then cut":         {padding + "a%25xyz", []string{"a%x"}, padding + "[REDACTED]...(truncated)"},
+		"literal prefix of its encoding":   {"%2525.", []string{"%25"}, "[REDACTED]."},
+		"line breaks and controls":         {"<p>\r\n\tbad\x1b[31m\u0085</p>", nil, "<p>   bad [31m </p>"},
+		"unrelated escape near the cut":    {padding[:len(padding)-5] + `\"ab%20cd`, []string{"xyz"}, padding[:len(padding)-5] + `\"ab%20c...(truncated)`},
+		"surrogate pair cut by truncation": {padding[:len(padding)-6] + `s\ud83d\ude00`, []string{"s\U0001F600"}, padding[:len(padding)-6] + "[REDACTED]...(truncated)"},
+		"unrelated text":                   {"invalid_grant 100% a+b", []string{"a b c", "xyz"}, "invalid_grant 100% a+b"},
+		"secret cut by truncation":         {padding + "abcdef", []string{"abcdef"}, padding + "[REDACTED]...(truncated)"},
+		"escape cut by truncation":         {padding + "ab%2Fdef", []string{"ab/def"}, padding + "[REDACTED]...(truncated)"},
+		"much longer secret":               {"code " + strings.Repeat("a", 5000), []string{strings.Repeat("a", 1<<20)}, "code [REDACTED]...(truncated)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := capIdcErrorBody(nil, []byte(tc.body), tc.secrets...); got != tc.want {
