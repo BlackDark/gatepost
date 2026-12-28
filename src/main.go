@@ -380,6 +380,9 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 			return
 		}
 
+		// Sanitizing removes the session cookies from the request.
+		browserCookies := req.Cookies()
+
 		// Sanitize first, then attach, so configured identity headers come from the session.
 		toa.sanitizeForUpstream(req)
 
@@ -391,7 +394,7 @@ func (toa *Gatepost) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 
 		if toa.sessionStoreDue(sess.Id, updateSession) {
 			// The 500 is already written; forwarding would splice the backend body onto it.
-			if toa.storeSessionAndAttachCookie(sess, rw) != nil {
+			if toa.storeSessionAndAttachCookie(sess, rw, browserCookies) != nil {
 				return
 			}
 			toa.sessionWrites.mark(sess.Id)
@@ -833,7 +836,7 @@ func (toa *Gatepost) handleCallback(rw http.ResponseWriter, req *http.Request) {
 			return
 		}
 
-		sess, err := toa.establishSession(rw, token, claims, state)
+		sess, err := toa.establishSession(rw, req, token, claims, state)
 		if err != nil {
 			return
 		}
@@ -949,7 +952,7 @@ func (toa *Gatepost) validateCallbackToken(rw http.ResponseWriter, token *oidc.O
 
 // A non-nil error means the session could not be sealed and a 500 has already
 // been written.
-func (toa *Gatepost) establishSession(rw http.ResponseWriter, token *oidc.OidcTokenResponse, claims map[string]interface{}, state *oidc.OidcState) (*session.SessionState, error) {
+func (toa *Gatepost) establishSession(rw http.ResponseWriter, req *http.Request, token *oidc.OidcTokenResponse, claims map[string]interface{}, state *oidc.OidcState) (*session.SessionState, error) {
 	isAuthorized := isAuthorized(toa.logger, toa.Config.Authorization, claims)
 
 	sess := &session.SessionState{
@@ -963,7 +966,7 @@ func (toa *Gatepost) establishSession(rw http.ResponseWriter, token *oidc.OidcTo
 		ChallengeAttempted: state.IsChallenge,
 	}
 
-	if err := toa.storeSessionAndAttachCookie(sess, rw); err != nil {
+	if err := toa.storeSessionAndAttachCookie(sess, rw, req.Cookies()); err != nil {
 		return nil, err
 	}
 	toa.sessionWrites.mark(sess.Id)

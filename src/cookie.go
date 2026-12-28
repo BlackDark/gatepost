@@ -65,6 +65,36 @@ func setChunkedCookies(config *config.Config, rw http.ResponseWriter, cookieName
 	}
 }
 
+// expireReplacedCookies expires the session cookies of the previous ticket that the new one
+// does not overwrite. A leftover ".Chunks" cookie would make the next request read the old
+// ticket.
+func expireReplacedCookies(config *config.Config, rw http.ResponseWriter, cookieName string, cookieValue string, previous []*http.Cookie) {
+	held := make(map[string]bool, len(previous))
+	for _, cookie := range previous {
+		held[cookie.Name] = true
+	}
+
+	var replaced []string
+	chunkCount := len(utils.ChunkString(cookieValue, sessionCookieChunkSize))
+	if chunkCount == 1 {
+		chunkCount = 0
+		replaced = append(replaced, cookieName+".Chunks")
+	} else {
+		replaced = append(replaced, cookieName)
+	}
+	for i := chunkCount; i < MaxSessionCookieChunks; i++ {
+		replaced = append(replaced, fmt.Sprintf("%s.%d", cookieName, i+1))
+	}
+
+	for _, name := range replaced {
+		if held[name] {
+			c := makeCookieExpireImmediately(createSessionCookie(config))
+			c.Name = name
+			http.SetCookie(rw, c)
+		}
+	}
+}
+
 func readChunkedCookie(req *http.Request, cookieName string) (string, error) {
 	chunkCount, err := getChunkedCookieCount(req, cookieName)
 	if err != nil {

@@ -152,6 +152,7 @@ type callbackHarness struct {
 	active     bool
 	claims     map[string]interface{}
 	tokenCalls int
+	cookies    []*http.Cookie
 }
 
 func newCallbackHarness(t *testing.T, tokenValidation string) *callbackHarness {
@@ -242,6 +243,9 @@ func (h *callbackHarness) do(t *testing.T, state *oidc.OidcState) *httptest.Resp
 	rw := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "https://app.example.com/oidc/callback?code=abc&state="+url.QueryEscape(stateB64), nil)
 	req.AddCookie(&http.Cookie{Name: getLoginCsrfCookieName(h.toa.Config, state.Csrf), Value: state.Csrf})
+	for _, cookie := range h.cookies {
+		req.AddCookie(cookie)
+	}
 
 	h.toa.handleCallback(rw, req)
 
@@ -1576,7 +1580,7 @@ func TestEstablishSession_StoreFailureIsClean500(t *testing.T) {
 
 	rw := &countingResponseWriter{rec: httptest.NewRecorder()}
 
-	sess, err := h.toa.establishSession(rw, &oidc.OidcTokenResponse{AccessToken: "a", IdToken: "b"}, map[string]interface{}{"sub": "user-1"}, &oidc.OidcState{})
+	sess, err := h.toa.establishSession(rw, httptest.NewRequest(http.MethodGet, "https://app.example.com/oidc/callback", nil), &oidc.OidcTokenResponse{AccessToken: "a", IdToken: "b"}, map[string]interface{}{"sub": "user-1"}, &oidc.OidcState{})
 
 	if err == nil {
 		t.Fatal("establishSession must report a store failure")

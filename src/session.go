@@ -291,14 +291,15 @@ func (toa *Gatepost) validateToken(session *session.SessionState) (bool, map[str
 	return ok, claims, err
 }
 
-// storeSessionAndAttachCookie seals the session and emits the session cookie.
+// storeSessionAndAttachCookie seals the session and emits the session cookie. previous
+// holds the cookies the browser sent, so that those of the replaced session are expired.
 //
 // On failure it writes the 500 itself and returns a non-nil error. The response is
 // then committed, so EVERY caller must return immediately on a non-nil error and
 // must not forward the request upstream or redirect: a superseded WriteHeader is
 // silently dropped, the body would be spliced onto the error, and the backend would
 // serve a request whose session this middleware just declared unpersistable.
-func (toa *Gatepost) storeSessionAndAttachCookie(session *session.SessionState, rw http.ResponseWriter) error {
+func (toa *Gatepost) storeSessionAndAttachCookie(session *session.SessionState, rw http.ResponseWriter, previous []*http.Cookie) error {
 	sessionTicket, err := toa.SessionStorage.StoreSession(toa.logger, toa.Config, session.Id, session)
 	if err != nil {
 		toa.logger.Log(logging.LevelError, "Failed to store session: %s", err.Error())
@@ -310,7 +311,9 @@ func (toa *Gatepost) storeSessionAndAttachCookie(session *session.SessionState, 
 
 	toa.logger.Log(logging.LevelDebug, "Session stored. Id %s", session.Id)
 
-	setChunkedCookies(toa.Config, rw, getSessionCookieName(toa.Config), sessionTicket)
+	cookieName := getSessionCookieName(toa.Config)
+	setChunkedCookies(toa.Config, rw, cookieName, sessionTicket)
+	expireReplacedCookies(toa.Config, rw, cookieName, sessionTicket, previous)
 
 	return nil
 }
