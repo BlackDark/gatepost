@@ -16,14 +16,15 @@ That is what makes the plugin scale horizontally behind any gateway with no Redi
 
 Navigating to [`logoutUri`](./middleware-configuration.md#plugin-config-block) clears the cookie **in that browser** and, when [`revokeTokensOnLogout`](./middleware-configuration.md#provider) is enabled and your IDP advertises a `revocation_endpoint`, revokes the refresh token at the IDP. Gatepost has no server-side record to destroy, so a copy of the same cookie in another browser is not cut off immediately:
 
-- **With revocation**, the copy works until its next token renewal, by default at 75% of the token's lifetime ([`tokenRenewalThreshold`](./middleware-configuration.md#provider)). The IDP then rejects the refresh token and the session is dropped. If the copy was renewed separately and holds a newer refresh token, this only happens when the IDP revokes the whole grant, as Pocket ID does.
+- **With successful revocation**, the copy works until its next token renewal, by default at 75% of the token's lifetime ([`tokenRenewalThreshold`](./middleware-configuration.md#provider)). The IDP then rejects the refresh token and the session is dropped. If the copy was renewed separately and holds a newer refresh token, it is cut off only when the IDP accepts the older token and revokes the whole grant. [Pocket ID](../identity-providers/pocket-id.md#token-revocation) does this only for a short time after the renewal.
+- **If revocation fails**, the logout still completes, but the copy can keep renewing. Look for `Token revocation failed` in the log at `WARN`.
 - **Without revocation**, the copy keeps renewing until [`maxSessionLifetimeSeconds`](./middleware-configuration.md#session-lifetime-bounds) elapses or the IDP stops accepting its refresh token.
 
 ### A captured session cookie cannot be invalidated immediately
 
 There is no session registry to delete an entry from. You have two ways to cut off an outstanding cookie before its lifetime bound:
 
-- **Revoke the user's tokens or grants at the IDP.** This affects only that user and takes effect at the next token renewal. With [`tokenValidation: Introspection`](./middleware-configuration.md#provider) it takes effect on the next request, provided the IDP reports the access token as inactive.
+- **Revoke the user's tokens or grants at the IDP.** This affects only that user and takes effect at the next token renewal. The IDP must reject the refresh token; ending only the access token makes Gatepost renew the session. With [`tokenValidation: Introspection`](./middleware-configuration.md#provider) it takes effect on the next request, provided the IDP also reports the access token as inactive.
 - **Rotate [`secret`](./middleware-configuration.md#plugin-config-block).** This takes effect once every replica uses the new secret, but it logs out **every** user at once.
 
 Plan accordingly:
