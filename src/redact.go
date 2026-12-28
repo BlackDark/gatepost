@@ -52,8 +52,9 @@ func redactSecrets(text string, truncated bool, secrets []string) string {
 		if secret == "" {
 			continue
 		}
+		seen := map[secretPosition]bool{}
 		for start := range secretUntil {
-			if end := matchSecret(text, start, truncated, secret); end > secretUntil[start] {
+			if end := matchSecret(text, start, truncated, secret, seen); end > secretUntil[start] {
 				secretUntil[start] = end
 			}
 		}
@@ -76,10 +77,17 @@ func redactSecrets(text string, truncated bool, secrets []string) string {
 	return out.String()
 }
 
+// secretPosition is a point where the text up to textAt matches the first matched bytes
+// of the secret.
+type secretPosition struct{ textAt, matched int }
+
 // matchSecret returns the end of the secret that begins at start, or 0. The text may hold
 // it literally, percent- or form-encoded, or JSON-escaped, in any mix. A secret cut off by
 // truncation matches up to the end.
-func matchSecret(text string, start int, truncated bool, secret string) int {
+//
+// An escape character can be literal or encoded, so both readings are followed. seen is
+// shared by all starts: a position that an earlier start reached adds nothing to redact.
+func matchSecret(text string, start int, truncated bool, secret string, seen map[secretPosition]bool) int {
 	rest := text[start:]
 	if strings.HasPrefix(rest, secret) {
 		return start + len(secret)
@@ -88,41 +96,46 @@ func matchSecret(text string, start int, truncated bool, secret string) int {
 		return len(text)
 	}
 
-	matched := 0
-	i := start
-	for matched < len(secret) {
-		if i >= len(text) {
+	end := 0
+	pending := []secretPosition{{textAt: start}}
+	for len(pending) > 0 {
+		at := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+
+		if at.matched == len(secret) {
+			if at.textAt > end {
+				end = at.textAt
+			}
+			continue
+		}
+		if at.textAt >= len(text) {
 			if truncated {
 				return len(text)
 			}
-			return 0
-		}
-
-		char := text[i]
-		escape := char == '\\' || char == '%'
-		if escape {
-			decoded, size := decodeEscape(text[i:])
-			if size > 0 && strings.HasPrefix(secret[matched:], decoded) {
-				matched += len(decoded)
-				i += size
-				continue
-			}
-		}
-
-		// Yaegi 0.16.1 misses this when it is a switch case with several conditions.
-		if char == secret[matched] || (char == '+' && secret[matched] == ' ') {
-			matched++
-			i++
 			continue
 		}
 
-		if truncated && escape && len(text)-i < longestEscape {
-			return len(text)
+		char := text[at.textAt]
+		if char == '\\' || char == '%' {
+			if seen[at] {
+				continue
+			}
+			seen[at] = true
+
+			decoded, size := decodeEscape(text[at.textAt:])
+			if size > 0 && strings.HasPrefix(secret[at.matched:], decoded) {
+				pending = append(pending, secretPosition{at.textAt + size, at.matched + len(decoded)})
+			} else if truncated && len(text)-at.textAt < longestEscape {
+				return len(text)
+			}
 		}
-		return 0
+
+		if char == secret[at.matched] || (char == '+' && secret[at.matched] == ' ') {
+			pending = append(pending, secretPosition{at.textAt + 1, at.matched + 1})
+		}
 	}
 
-	return i
+	return end
 }
 
 // decodeEscape decodes the percent or JSON escape at the start of text and returns its
