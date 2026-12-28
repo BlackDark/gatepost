@@ -80,8 +80,14 @@ const maxProviderRedirects = 10
 
 // checkProviderRedirect refuses to follow a redirected POST. On a 307 or 308, net/http
 // sends the body again to any host, and that body carries tokens and client credentials.
-func checkProviderRedirect(_ *http.Request, via []*http.Request) error {
-	if via[0].Method == http.MethodPost {
+// It also keeps a bearer token on HTTPS: net/http ignores the scheme when it copies the
+// Authorization header to a redirect on the same host.
+func checkProviderRedirect(req *http.Request, via []*http.Request) error {
+	first := via[0]
+	if first.Method == http.MethodPost {
+		return http.ErrUseLastResponse
+	}
+	if first.Header.Get("Authorization") != "" && first.URL.Scheme == "https" && req.URL.Scheme != "https" {
 		return http.ErrUseLastResponse
 	}
 	if len(via) >= maxProviderRedirects {

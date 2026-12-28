@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 )
 
@@ -37,11 +38,20 @@ func capIdcErrorBody(toa *Gatepost, body []byte, sentSecrets ...string) string {
 
 	text := redactSecrets(string(body), truncated, secrets)
 	text = secretValuePattern.ReplaceAllString(text, "${1}"+redactedPlaceholder)
+	text = strings.Map(controlToSpace, text)
 	if truncated {
 		text += "...(truncated)"
 	}
 
 	return text
+}
+
+// controlToSpace keeps a provider from starting a new log line.
+func controlToSpace(char rune) rune {
+	if unicode.IsControl(char) || char == '\u2028' || char == '\u2029' {
+		return ' '
+	}
+	return char
 }
 
 // redactSecrets replaces every occurrence of the secrets in text. All matches are found
@@ -52,8 +62,9 @@ func redactSecrets(text string, truncated bool, secrets []string) string {
 		if secret == "" {
 			continue
 		}
+		seen := map[secretPosition]bool{}
 		for start := range secretUntil {
-			if end := matchSecret(text, start, truncated, secret); end > secretUntil[start] {
+			if end := matchSecret(text, start, truncated, secret, seen); end > secretUntil[start] {
 				secretUntil[start] = end
 			}
 		}
@@ -76,53 +87,91 @@ func redactSecrets(text string, truncated bool, secrets []string) string {
 	return out.String()
 }
 
+// secretPosition is a point where the text up to textAt matches the first matched bytes
+// of the secret.
+type secretPosition struct{ textAt, matched int }
+
 // matchSecret returns the end of the secret that begins at start, or 0. The text may hold
 // it literally, percent- or form-encoded, or JSON-escaped, in any mix. A secret cut off by
 // truncation matches up to the end.
-func matchSecret(text string, start int, truncated bool, secret string) int {
-	rest := text[start:]
-	if strings.HasPrefix(rest, secret) {
-		return start + len(secret)
-	}
-	if truncated && strings.HasPrefix(secret, rest) {
-		return len(text)
-	}
+//
+// An escape character can be literal or encoded, so both readings are followed. seen is
+// shared by all starts: a position that an earlier start reached adds nothing to redact.
+func matchSecret(text string, start int, truncated bool, secret string, seen map[secretPosition]bool) int {
+	end := 0
+	pending := []secretPosition{{textAt: start}}
+	for len(pending) > 0 {
+		at := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
 
-	matched := 0
-	i := start
-	for matched < len(secret) {
-		if i >= len(text) {
+		if at.matched == len(secret) {
+			if at.textAt > end {
+				end = at.textAt
+			}
+			continue
+		}
+		if at.textAt >= len(text) {
 			if truncated {
 				return len(text)
 			}
-			return 0
-		}
-
-		char := text[i]
-		escape := char == '\\' || char == '%'
-		if escape {
-			decoded, size := decodeEscape(text[i:])
-			if size > 0 && strings.HasPrefix(secret[matched:], decoded) {
-				matched += len(decoded)
-				i += size
-				continue
-			}
-		}
-
-		// Yaegi 0.16.1 misses this when it is a switch case with several conditions.
-		if char == secret[matched] || (char == '+' && secret[matched] == ' ') {
-			matched++
-			i++
 			continue
 		}
 
-		if truncated && escape && len(text)-i < longestEscape {
-			return len(text)
+		char := text[at.textAt]
+		if char == '\\' || char == '%' {
+			if seen[at] {
+				continue
+			}
+			seen[at] = true
+
+			for _, escape := range escapeReadings(text[at.textAt:]) {
+				decoded, size := decodeEscape(escape)
+				if size > 0 && strings.HasPrefix(secret[at.matched:], decoded) {
+					pending = append(pending, secretPosition{len(text) - len(escape) + size, at.matched + len(decoded)})
+				} else if truncated && isCutEscape(escape) {
+					return len(text)
+				}
+			}
 		}
-		return 0
+
+		if char == secret[at.matched] || (char == '+' && secret[at.matched] == ' ') {
+			pending = append(pending, secretPosition{at.textAt + 1, at.matched + 1})
+		}
 	}
 
-	return i
+	return end
+}
+
+// escapeReadings returns the ways to read the escape at the start of text. A percent sign
+// that JSON escaped as \u0025 can itself begin a percent escape.
+func escapeReadings(text string) []string {
+	const jsonPercent = `\u0025`
+	if strings.HasPrefix(text, jsonPercent) {
+		return []string{text, "%" + text[len(jsonPercent):]}
+	}
+	return []string{text}
+}
+
+// isCutEscape reports whether text is the start of an escape that needs more bytes.
+func isCutEscape(text string) bool {
+	if text[0] == '%' {
+		return len(text) < 3
+	}
+	if len(text) < 2 {
+		return true
+	}
+	if text[1] != 'u' {
+		return false
+	}
+	if len(text) < 6 {
+		return true
+	}
+	unit, ok := decodeUTF16Unit(text)
+	if !ok || unit < 0xd800 || unit > 0xdbff || len(text) >= longestEscape {
+		return false
+	}
+	lowSurrogate := text[6:]
+	return lowSurrogate == "" || lowSurrogate == `\` || strings.HasPrefix(lowSurrogate, `\u`)
 }
 
 // decodeEscape decodes the percent or JSON escape at the start of text and returns its
