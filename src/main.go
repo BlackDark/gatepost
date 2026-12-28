@@ -68,6 +68,8 @@ type Gatepost struct {
 
 	// See sessionIdleRefreshDue.
 	sessionWrites sessionWriteTracker
+
+	renewalPause renewalPause
 }
 
 // EnsureOidcDiscovery fetches the discovery document once. Jwks and the issuer

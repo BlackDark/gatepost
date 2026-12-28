@@ -39,6 +39,10 @@ const (
 	maxIdcErrorBody = 512
 )
 
+// errProviderUnavailable marks a token request that got no verdict from the IDP: a
+// transport failure or a 5xx, as opposed to a rejected grant.
+var errProviderUnavailable = errors.New("provider unavailable")
+
 // oidcTimeout returns the per-call deadline for outbound IDP requests.
 func (toa *Gatepost) oidcTimeout() time.Duration {
 	if toa.Config == nil || toa.Config.Provider == nil || toa.Config.Provider.OidcTimeoutSeconds <= 0 {
@@ -235,19 +239,22 @@ func (toa *Gatepost) postFormToTokenEndpoint(ctx context.Context, operation stri
 	resp, err := toa.httpClient.Do(tokenReq)
 	if err != nil {
 		toa.logger.Log(logging.LevelError, "%s: couldn't POST to Provider: %v", operation, err)
-		return nil, err
+		return nil, fmt.Errorf("%w: %s", errProviderUnavailable, err.Error())
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		logIdcErrorBody(toa, operation, resp)
+		if resp.StatusCode >= http.StatusInternalServerError {
+			return nil, fmt.Errorf("%w: status code %d", errProviderUnavailable, resp.StatusCode)
+		}
 		return nil, errors.New("invalid status code")
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOidcResponseBody+1))
 	if err != nil {
 		toa.logger.Log(logging.LevelError, "%s: couldn't read token response: %v", operation, err)
-		return nil, err
+		return nil, fmt.Errorf("%w: %s", errProviderUnavailable, err.Error())
 	}
 
 	if len(body) > maxOidcResponseBody {
