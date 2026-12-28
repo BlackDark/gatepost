@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -40,7 +39,7 @@ const (
 )
 
 // errProviderUnavailable marks a token request that got no verdict from the IDP: a
-// transport failure or a 5xx, as opposed to a rejected grant.
+// transport failure, a refused redirect or a 5xx, as opposed to a rejected grant.
 var errProviderUnavailable = errors.New("provider unavailable")
 
 // oidcTimeout returns the per-call deadline for outbound IDP requests.
@@ -56,59 +55,6 @@ func (toa *Gatepost) oidcTimeout() time.Duration {
 // context of their own (session refresh, background introspection).
 func (toa *Gatepost) oidcContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), toa.oidcTimeout())
-}
-
-// secretValuePattern matches the JSON shape `client_secret": "value"` (and the
-// assertion equivalent). Providers commonly echo the whole request back in their
-// error body, so the configured secret is scrubbed by value and any other value
-// under these keys is scrubbed by key.
-var secretValuePattern = regexp.MustCompile(`(?i)("?(?:client_secret|client_assertion|client_assertion_type|refresh_token|access_token|id_token|code_verifier)"?\s*[:=]\s*"?)([^"&,\s}]+)`)
-
-// capIdcErrorBody truncates and scrubs an IDP error body so it can be logged
-// safely. Providers routinely echo the request parameters back in the error,
-// which would put the client secret into the log file.
-func capIdcErrorBody(toa *Gatepost, body []byte, sentSecrets ...string) string {
-	if toa != nil && toa.Config != nil && toa.Config.Provider != nil {
-		body = []byte(scrubSecret(body, toa.Config.Provider.ClientSecret))
-		body = []byte(scrubSecret(body, toa.Config.Provider.ClientId))
-	}
-
-	for _, secret := range sentSecrets {
-		body = []byte(scrubSecret(body, secret))
-	}
-
-	body = secretValuePattern.ReplaceAll(body, []byte("${1}[REDACTED]"))
-
-	if len(body) > maxIdcErrorBody {
-		return string(body[:maxIdcErrorBody]) + "...(truncated)"
-	}
-
-	return string(body)
-}
-
-// scrubSecret replaces every occurrence of secret with a placeholder. Providers echo
-// request values percent-encoded or JSON-escaped, so each character matches in any form.
-func scrubSecret(body []byte, secret string) string {
-	if secret == "" {
-		return string(body)
-	}
-
-	var pattern strings.Builder
-	for _, char := range secret {
-		literal := string(char)
-		pattern.WriteString(`(?:\\?` + regexp.QuoteMeta(literal))
-		fmt.Fprintf(&pattern, `|(?i:\\u%04x)|(?i:`, char)
-		for _, octet := range []byte(literal) {
-			fmt.Fprintf(&pattern, `%%%02x`, octet)
-		}
-		pattern.WriteString(`)`)
-		if char == ' ' {
-			pattern.WriteString(`|\+`)
-		}
-		pattern.WriteString(`)`)
-	}
-
-	return regexp.MustCompile(pattern.String()).ReplaceAllLiteralString(string(body), "[REDACTED]")
 }
 
 // formSecrets returns the credentials in a request form that the plugin configuration
@@ -291,7 +237,8 @@ func (toa *Gatepost) postFormToTokenEndpoint(ctx context.Context, operation stri
 
 	if resp.StatusCode != http.StatusOK {
 		logIdcErrorBody(toa, operation, resp, formSecrets(urlValues)...)
-		if resp.StatusCode >= http.StatusInternalServerError {
+		redirected := resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest
+		if redirected || resp.StatusCode >= http.StatusInternalServerError {
 			return nil, fmt.Errorf("%w: status code %d", errProviderUnavailable, resp.StatusCode)
 		}
 		return nil, errors.New("invalid status code")
@@ -467,7 +414,8 @@ func (toa *Gatepost) introspectToken(token string) (bool, map[string]interface{}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		logIdcErrorBody(toa, "introspectToken", resp, formSecrets(data)...)
+		basicCredentials := strings.TrimPrefix(req.Header.Get("Authorization"), "Basic ")
+		logIdcErrorBody(toa, "introspectToken", resp, append(formSecrets(data), basicCredentials)...)
 		return false, nil, fmt.Errorf("introspection returned status %d", resp.StatusCode)
 	}
 
