@@ -380,12 +380,17 @@ func TestRenewToken_SendsResourceParameter(t *testing.T) {
 func TestProviderRequests_PostIsNotReplayedToRedirectTarget(t *testing.T) {
 	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			var redirected atomic.Int32
+			var received, redirected atomic.Int32
 			target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				redirected.Add(1)
 			}))
 			defer target.Close()
-			provider := httptest.NewServer(http.RedirectHandler(target.URL, status))
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					received.Add(1)
+				}
+				http.Redirect(w, r, target.URL, status)
+			}))
 			defer provider.Close()
 
 			toa := newPluginForProvider(t, provider.URL)
@@ -403,6 +408,9 @@ func TestProviderRequests_PostIsNotReplayedToRedirectTarget(t *testing.T) {
 			}
 			if err := toa.revokeToken(context.Background(), "refresh-token-value"); err == nil {
 				t.Error("a redirected revocation must fail")
+			}
+			if got := received.Load(); got != 3 {
+				t.Errorf("provider received %d POST requests, want 3", got)
 			}
 			if got := redirected.Load(); got != 0 {
 				t.Errorf("redirect target received %d requests", got)
@@ -497,6 +505,57 @@ func TestProviderErrors_DoNotLeakSentSecrets(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestIntrospectToken_ErrorDoesNotLeakBasicCredentials(t *testing.T) {
+	var credentials string
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		credentials = strings.TrimPrefix(r.Header.Get("Authorization"), "Basic ")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("rejected " + credentials))
+	}))
+	defer provider.Close()
+
+	toa := newPluginForProvider(t, provider.URL)
+	toa.Config.Provider.ClientId = "client"
+	toa.Config.Provider.ClientSecret = "client-secret"
+	toa.DiscoveryDocument = &oidc.OidcDiscovery{IntrospectionEndpoint: provider.URL}
+
+	output := captureStdout(t, func() { _, _, _ = toa.introspectToken("access-token") })
+
+	if credentials == "" || !strings.Contains(output, "rejected [REDACTED]") || strings.Contains(output, credentials) {
+		t.Fatalf("Basic credentials not redacted: %s", output)
+	}
+}
+
+func TestCapIdcErrorBody_RedactsEveryEchoedForm(t *testing.T) {
+	padding := strings.Repeat("-", maxIdcErrorBody-len("abc"))
+
+	for name, tc := range map[string]struct {
+		body    string
+		secrets []string
+		want    string
+	}{
+		"shorter secret first":          {"token abcdef.", []string{"abc", "abcdef"}, "token [REDACTED]."},
+		"partly overlapping secrets":    {"token abcdef.", []string{"abcd", "cdef"}, "token [REDACTED]."},
+		"JSON short escapes":            {`x\ty\nz\"."`, []string{"x\ty\nz\""}, `[REDACTED]."`},
+		"JSON surrogate pair":           {`s\ud83d\uDE00e.`, []string{"s\U0001F600e"}, "[REDACTED]."},
+		"JSON escaped non-ASCII":        {`s\u00e9e.`, []string{"s\u00e9e"}, "[REDACTED]."},
+		"percent-encoded non-ASCII":     {"s%c3%A9e.", []string{"s\u00e9e"}, "[REDACTED]."},
+		"plus in a form-encoded secret": {"a+b%2Bc.", []string{"a b+c"}, "[REDACTED]."},
+		"literal escape characters":     {`a\tb%41c.`, []string{`a\tb%41c`}, "[REDACTED]."},
+		"literal repeated backslashes":  {`a\\b.`, []string{`a\\b`}, "[REDACTED]."},
+		"unrelated text":                {"invalid_grant 100% a+b", []string{"a b c", "xyz"}, "invalid_grant 100% a+b"},
+		"secret cut by truncation":      {padding + "abcdef", []string{"abcdef"}, padding + "[REDACTED]...(truncated)"},
+		"escape cut by truncation":      {padding + "ab%2Fdef", []string{"ab/def"}, padding + "[REDACTED]...(truncated)"},
+		"much longer secret":            {"code " + strings.Repeat("a", 5000), []string{strings.Repeat("a", 1<<20)}, "code [REDACTED]...(truncated)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := capIdcErrorBody(nil, []byte(tc.body), tc.secrets...); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
