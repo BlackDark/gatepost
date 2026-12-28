@@ -101,7 +101,11 @@ func scrubSecret(body []byte, secret string) string {
 		for _, octet := range []byte(literal) {
 			fmt.Fprintf(&pattern, `%%%02x`, octet)
 		}
-		pattern.WriteString(`))`)
+		pattern.WriteString(`)`)
+		if char == ' ' {
+			pattern.WriteString(`|\+`)
+		}
+		pattern.WriteString(`)`)
 	}
 
 	return regexp.MustCompile(pattern.String()).ReplaceAllLiteralString(string(body), "[REDACTED]")
