@@ -22,6 +22,8 @@ const IDP_HEALTH_URL = 'https://127.0.0.1:8443/isalive';
 // rather than "we got some redirect" is what makes T1 meaningful.
 const AUTHORIZE_PATH = '/default/authorize';
 const PLUGIN_SECRET = '0123456789abcdef0123456789abcdef';
+// Without it, unauthenticatedBehavior Auto answers 401 instead of a redirect.
+const HTML_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
 const CERT_DIR = path.join(__dirname, 'certificates');
 
 const X509_UNKNOWN_AUTHORITY = 'x509: certificate signed by unknown authority';
@@ -114,27 +116,40 @@ ${providerExtra}
  * wait: false because the default wait never succeeds for configs the plugin
  * rejects (T7-T9), and it polls localhost:8080, the other suite's dashboard.
  */
-async function writeConfig(yaml: string): Promise<void> {
-  await configureTraefik(yaml, { file: '.http-tls.yml', wait: false });
+async function writeConfig(yaml: string): Promise<string> {
+  return configureTraefik(yaml, { file: '.http-tls.yml', wait: false });
 }
 
-/** A 302 to the authorization endpoint proves the CA loaded and discovery worked. */
-async function waitForAuthorizeRedirect(url = `${HTTP_URL}/`, timeoutMs = 30_000): Promise<string> {
+/**
+ * A 302 to the authorization endpoint proves the CA loaded and discovery worked.
+ * The cookie prefix proves the new config answered: the previous one can redirect to
+ * the same endpoint, and a reload during the login then loses the CSRF cookie.
+ */
+async function waitForAuthorizeRedirect(cookiePrefix: string, timeoutMs = 30_000): Promise<string> {
+  const url = `${HTTPS_URL}/`;
   const deadline = Date.now() + timeoutMs;
   let last = 'never attempted';
   while (Date.now() < deadline) {
     try {
-      // Accept: text/html is required: unauthenticatedBehavior Auto answers 401 otherwise.
       const res = await fetch(url, {
         redirect: 'manual',
         signal: AbortSignal.timeout(5_000),
-        headers: { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
+        headers: { accept: HTML_ACCEPT },
       });
       const location = res.headers.get('location') ?? '';
-      if (res.status >= 300 && res.status < 400 && location.includes(AUTHORIZE_PATH)) {
+      const cookies = res.headers.getSetCookie();
+      if (
+        res.status >= 300 &&
+        res.status < 400 &&
+        location.includes(AUTHORIZE_PATH) &&
+        cookies.some((cookie) => cookie.startsWith(cookiePrefix))
+      ) {
         return location;
       }
-      last = `HTTP ${res.status} ${res.statusText}${location ? ` -> ${location}` : ' (no Location)'}`;
+      const cookieNames = cookies.map((cookie) => cookie.split('=')[0]).join(', ');
+      last =
+        `HTTP ${res.status} ${res.statusText}${location ? ` -> ${location}` : ' (no Location)'}, ` +
+        `cookies [${cookieNames}], expected prefix ${cookiePrefix}`;
     } catch (err) {
       last = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
     }
@@ -173,7 +188,10 @@ async function expectPluginRejected(mark: number, needle: string): Promise<void>
 
 /** A request through the plugin, returning the status Traefik answered with. */
 async function statusThroughPlugin(): Promise<number> {
-  const res = await fetch(`${HTTP_URL}/`, { redirect: 'manual' });
+  const res = await fetch(`${HTTPS_URL}/`, {
+    redirect: 'manual',
+    headers: { accept: HTML_ACCEPT },
+  });
   return res.status;
 }
 
@@ -193,7 +211,7 @@ async function waitForFailedRequest(timeoutMs = 30_000): Promise<number> {
     await new Promise((r) => setTimeout(r, 500));
   }
   throw new Error(
-    `Timed out after ${timeoutMs}ms: ${HTTP_URL}/ still redirects to the IdP, so the new ` +
+    `Timed out after ${timeoutMs}ms: ${HTTPS_URL}/ still redirects to the IdP, so the new ` +
       `Traefik config never took effect (last status ${last}).\n` +
       `--- traefik log tail ---\n${(await traefikLogs()).slice(-4000)}`,
   );
@@ -324,7 +342,7 @@ test('T1 cABundleFile with the CA that signed the IdP cert completes a login', a
   await expectServedCertFromOurCa();
 
   const mark = await traefikLogMark();
-  await writeConfig(
+  const cookiePrefix = await writeConfig(
     oidcConfig(`
             cABundleFile: "/certificates/ca.pem"`),
   );
@@ -333,7 +351,7 @@ test('T1 cABundleFile with the CA that signed the IdP cert completes a login', a
 
   // Proves both that Traefik applied the rewrite and that cABundleFile let the
   // plugin finish discovery against the mock's HTTPS listener.
-  await waitForAuthorizeRedirect();
+  await waitForAuthorizeRedirect(cookiePrefix);
 
   const goto = await page.goto(HTTPS_URL);
   expect(goto?.status()).toBe(200);
@@ -347,19 +365,19 @@ test('T1 cABundleFile with the CA that signed the IdP cert completes a login', a
 test('T2 inline base64 cABundle behaves identically to cABundleFile', async ({ page }) => {
   // Equivalence, not just success: compare the authorize redirects of both forms.
   // Both configs are written here so the test does not depend on test order.
-  await writeConfig(
+  const filePrefix = await writeConfig(
     oidcConfig(`
             cABundleFile: "/certificates/ca.pem"`),
   );
-  const fileTarget = authorizeTarget(await waitForAuthorizeRedirect());
+  const fileTarget = authorizeTarget(await waitForAuthorizeRedirect(filePrefix));
 
   const bundle = fs.readFileSync(path.join(CERT_DIR, 'ca.pem')).toString('base64');
-  await writeConfig(
+  const inlinePrefix = await writeConfig(
     oidcConfig(`
             cABundle: "base64:${bundle}"`),
   );
 
-  const inlineTarget = authorizeTarget(await waitForAuthorizeRedirect());
+  const inlineTarget = authorizeTarget(await waitForAuthorizeRedirect(inlinePrefix));
 
   const goto = await page.goto(HTTPS_URL);
   expect(goto?.status()).toBe(200);
