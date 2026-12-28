@@ -443,6 +443,46 @@ func TestProviderRequests_DiscoveryFollowsRedirects(t *testing.T) {
 	}
 }
 
+func TestGetUserInfo_RedirectNeverLeavesHTTPS(t *testing.T) {
+	const accessToken = "access-token"
+	var received atomic.Value
+	userInfo := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received.Store(r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"sub":"subject"}`))
+	})
+	plain := httptest.NewServer(userInfo)
+	defer plain.Close()
+
+	mux := http.NewServeMux()
+	mux.Handle("/final", userInfo)
+	mux.Handle("/to-https", http.RedirectHandler("/final", http.StatusTemporaryRedirect))
+	mux.Handle("/to-http", http.RedirectHandler(plain.URL, http.StatusTemporaryRedirect))
+	provider := httptest.NewTLSServer(mux)
+	defer provider.Close()
+
+	for path, want := range map[string]string{
+		"/to-https": "Bearer " + accessToken,
+		"/to-http":  "",
+	} {
+		t.Run(path, func(t *testing.T) {
+			received.Store("")
+			toa := newPluginForProvider(t, provider.URL)
+			toa.httpClient.Transport = provider.Client().Transport
+			toa.DiscoveryDocument = &oidc.OidcDiscovery{UserinfoEndpoint: provider.URL + path}
+
+			_, err := toa.getUserInfo(accessToken, "subject")
+
+			if (err == nil) != (want != "") {
+				t.Errorf("getUserInfo error = %v", err)
+			}
+			if got := received.Load(); got != want {
+				t.Errorf("redirect target received Authorization %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func newPluginForProvider(t *testing.T, providerURL string) *Gatepost {
 	t.Helper()
 
