@@ -124,11 +124,13 @@ func matchSecret(text string, start int, truncated bool, secret string, seen map
 			}
 			seen[at] = true
 
-			decoded, size := decodeEscape(text[at.textAt:])
-			if size > 0 && strings.HasPrefix(secret[at.matched:], decoded) {
-				pending = append(pending, secretPosition{at.textAt + size, at.matched + len(decoded)})
-			} else if truncated && isCutEscape(text[at.textAt:]) {
-				return len(text)
+			for _, escape := range escapeReadings(text[at.textAt:]) {
+				decoded, size := decodeEscape(escape)
+				if size > 0 && strings.HasPrefix(secret[at.matched:], decoded) {
+					pending = append(pending, secretPosition{len(text) - len(escape) + size, at.matched + len(decoded)})
+				} else if truncated && isCutEscape(escape) {
+					return len(text)
+				}
 			}
 		}
 
@@ -138,6 +140,16 @@ func matchSecret(text string, start int, truncated bool, secret string, seen map
 	}
 
 	return end
+}
+
+// escapeReadings returns the ways to read the escape at the start of text. A percent sign
+// that JSON escaped as \u0025 can itself begin a percent escape.
+func escapeReadings(text string) []string {
+	const jsonPercent = `\u0025`
+	if strings.HasPrefix(text, jsonPercent) {
+		return []string{text, "%" + text[len(jsonPercent):]}
+	}
+	return []string{text}
 }
 
 // isCutEscape reports whether text is the start of an escape that needs more bytes.
@@ -155,7 +167,11 @@ func isCutEscape(text string) bool {
 		return true
 	}
 	unit, ok := decodeUTF16Unit(text)
-	return ok && utf16.IsSurrogate(unit) && len(text) < longestEscape
+	if !ok || unit < 0xd800 || unit > 0xdbff || len(text) >= longestEscape {
+		return false
+	}
+	lowSurrogate := text[6:]
+	return lowSurrogate == "" || lowSurrogate == `\` || strings.HasPrefix(lowSurrogate, `\u`)
 }
 
 // decodeEscape decodes the percent or JSON escape at the start of text and returns its
