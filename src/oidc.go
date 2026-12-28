@@ -63,10 +63,15 @@ var secretValuePattern = regexp.MustCompile(`(?i)("?(?:client_secret|client_asse
 // capIdcErrorBody truncates and scrubs an IDP error body so it can be logged
 // safely. Providers routinely echo the request parameters back in the error,
 // which would put the client secret into the log file.
-func capIdcErrorBody(toa *Gatepost, body []byte) string {
+func capIdcErrorBody(toa *Gatepost, body []byte, sentSecrets ...string) string {
 	if toa != nil && toa.Config != nil && toa.Config.Provider != nil {
 		body = []byte(scrubSecret(body, toa.Config.Provider.ClientSecret))
 		body = []byte(scrubSecret(body, toa.Config.Provider.ClientId))
+	}
+
+	for _, secret := range sentSecrets {
+		body = []byte(scrubSecret(body, secret))
+		body = []byte(scrubSecret(body, url.QueryEscape(secret)))
 	}
 
 	body = secretValuePattern.ReplaceAll(body, []byte("${1}[REDACTED]"))
@@ -89,9 +94,23 @@ func scrubSecret(body []byte, secret string) string {
 
 // logIdcErrorBody logs a truncated, scrubbed IDP error body at WARN. The body is
 // attacker-influenced and may contain credentials, so it never goes to INFO.
-func logIdcErrorBody(toa *Gatepost, operation string, resp *http.Response) {
+func logIdcErrorBody(toa *Gatepost, operation string, resp *http.Response, sentSecrets ...string) {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxOidcResponseBody))
-	toa.logger.Log(logging.LevelWarn, "%s: Provider returned status %d: %s", operation, resp.StatusCode, capIdcErrorBody(toa, body))
+	toa.logger.Log(logging.LevelWarn, "%s: Provider returned status %d: %s", operation, resp.StatusCode, capIdcErrorBody(toa, body, sentSecrets...))
+}
+
+const maxProviderRedirects = 10
+
+// checkProviderRedirect refuses to follow a redirected POST. On a 307 or 308, net/http
+// sends the body again to any host, and that body carries tokens and client credentials.
+func checkProviderRedirect(_ *http.Request, via []*http.Request) error {
+	if via[0].Method == http.MethodPost {
+		return http.ErrUseLastResponse
+	}
+	if len(via) >= maxProviderRedirects {
+		return errors.New("too many redirects")
+	}
+	return nil
 }
 
 // GetOidcDiscoveryContext fetches the provider's discovery document. Discovery runs
@@ -414,7 +433,7 @@ func (toa *Gatepost) introspectToken(token string) (bool, map[string]interface{}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		logIdcErrorBody(toa, "introspectToken", resp)
+		logIdcErrorBody(toa, "introspectToken", resp, token)
 		return false, nil, fmt.Errorf("introspection returned status %d", resp.StatusCode)
 	}
 
@@ -568,7 +587,7 @@ func (toa *Gatepost) getUserInfo(accessToken string, idTokenSubject string) (map
 		if resp.StatusCode == http.StatusUnauthorized {
 			return nil, errors.New("token is not valid")
 		}
-		logIdcErrorBody(toa, "getUserInfo", resp)
+		logIdcErrorBody(toa, "getUserInfo", resp, accessToken)
 		return nil, fmt.Errorf("invalid status code: %d", resp.StatusCode)
 	}
 
