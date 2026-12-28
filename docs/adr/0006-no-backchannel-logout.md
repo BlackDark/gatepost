@@ -25,10 +25,10 @@ Making it work requires giving up the stateless property, which is a deliberate 
 
 **IdP-initiated logout does not terminate local sessions.** Only user-initiated logout (navigating to the logout endpoint in a browser, which clears that browser's cookie) does. Concretely:
 
-- A user disabled or removed at the IdP keeps a working session in every browser that still holds the cookie, until the session expires on its own or the cookie is cleared.
-- An operator who disables an account at the IdP will see users continue to be let through.
-- The access/refresh token in the cookie is not revoked, so any bearer of that cookie continues to authenticate until expiry.
-- Session lifetime is the only bound on the exposure window. Operators who require prompt offboarding must rely on short session lifetimes, not on IdP push.
+- A user disabled or removed at the IdP keeps a working session in every browser that still holds the cookie, until the IdP rejects its next token renewal, the session expires on its own, or the cookie is cleared.
+- An operator who disables an account at the IdP will see users continue to be let through until then.
+- The IdP's notification does not reach the cookie, so any bearer of it continues to authenticate until the current token is due for renewal, and beyond that if the IdP still accepts the refresh token.
+- Session lifetime is the only bound on the exposure window that does not depend on the IdP. Operators who require prompt offboarding must rely on short session lifetimes, not on IdP push.
 
 This is documented as a known gap, not hidden. `BackchannelLogoutSupported` is left parsed-but-unused rather than wired to a handler, so the discovery flag can never be mistaken for an implemented feature.
 

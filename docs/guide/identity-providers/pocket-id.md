@@ -50,3 +50,11 @@ http:
               - name: groups
                 anyOf: ["name_of_the_group_you_want_to_authorize"]
 ```
+
+## Token revocation
+
+Pocket ID 3.5.0 and later advertise a `revocation_endpoint` in their discovery document, so [`revokeTokensOnLogout`](../getting-started/middleware-configuration.md#provider) works without extra configuration. Restart Traefik (or `gatepost-extauthz`) after upgrading Pocket ID, because Gatepost caches the discovery document.
+
+Revoking a token ends the whole grant from that login, including refresh tokens that were already rotated. Copies of the session cookie stop working at their next token renewal. Logins on other devices have their own grants and are not affected.
+
+To cut off a user without a logout, remove their authorization for the client in Pocket ID. This revokes all of that user's grants for the client.

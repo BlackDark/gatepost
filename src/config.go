@@ -253,7 +253,7 @@ func New(uctx context.Context, next http.Handler, cfg *config.Config, name strin
 	}
 
 	if cfg.MaxSessionLifetimeSeconds == 0 {
-		logger.Log(logging.LevelWarn, "maxSessionLifetimeSeconds is not set: sessions are stateless, so a captured session cookie can be refreshed forever and cannot be revoked without changing the secret. Set maxSessionLifetimeSeconds to bound it.")
+		logger.Log(logging.LevelWarn, "maxSessionLifetimeSeconds is not set: sessions are stateless, so a captured session cookie can be refreshed for as long as the IDP honours its refresh token. Set maxSessionLifetimeSeconds to bound it.")
 	}
 
 	// An empty prefix would produce a cookie literally named ".Session", and a shared prefix

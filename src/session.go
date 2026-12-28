@@ -166,9 +166,8 @@ func validateSessionTicket(toa *Gatepost, sessionTicket string) (*session.Sessio
 var errSessionExpired = errors.New("session expired")
 
 // checkSessionBounds enforces the configured session lifetime bounds. The session state
-// lives in a sealed client-side cookie, so these two timestamps are the only way to end a
-// session: logout only clears the browser copy and a captured cookie otherwise renews for
-// as long as the IDP honours the refresh token.
+// lives in a sealed client-side cookie, so these two timestamps are the only bound enforced
+// here: a captured cookie otherwise renews for as long as the IDP honours the refresh token.
 // A 0 bound disables the check, matching src.New's config validation.
 func checkSessionBounds(toa *Gatepost, state *session.SessionState) error {
 	if toa.Config == nil {

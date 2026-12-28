@@ -81,9 +81,8 @@ type Config struct {
 	TrustedProxyNets []*net.IPNet `json:"-" yaml:"-"`
 
 	// MaxSessionLifetimeSeconds bounds the total lifetime of a session, independent of activity.
-	// Sessions are stateless, so nothing else can terminate one: a stolen cookie keeps refreshing
-	// for as long as the IDP honours the refresh token. 0 disables the bound and logs a warning
-	// at startup, because an unbounded session cannot be revoked without changing the secret.
+	// Sessions are stateless: a stolen cookie keeps refreshing for as long as the IDP honours
+	// the refresh token. 0 disables the bound and logs a warning at startup.
 	MaxSessionLifetimeSeconds int `json:"max_session_lifetime_seconds" yaml:"maxSessionLifetimeSeconds"`
 
 	// SessionIdleTimeoutSeconds bounds the gap between two accepted requests on the same session.

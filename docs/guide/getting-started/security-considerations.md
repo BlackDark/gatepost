@@ -14,19 +14,21 @@ That is what makes the plugin scale horizontally behind any gateway with no Redi
 
 ### Logout does not terminate the session server-side
 
-Navigating to [`logoutUri`](./middleware-configuration.md#plugin-config-block) clears the cookie **in that browser** and, when [`revokeTokensOnLogout`](./middleware-configuration.md#provider) is enabled and your IDP advertises a `revocation_endpoint`, revokes the refresh token at the IDP. There is no server-side record to destroy, so:
+Navigating to [`logoutUri`](./middleware-configuration.md#plugin-config-block) clears the cookie **in that browser** and, when [`revokeTokensOnLogout`](./middleware-configuration.md#provider) is enabled and your IDP advertises a `revocation_endpoint`, revokes the refresh token at the IDP. Gatepost has no server-side record to destroy, so a copy of the same cookie in another browser is not cut off immediately:
 
-- Other browsers holding a copy of the same session cookie keep working.
-- A cookie captured before logout keeps working on a device you cannot reach.
-- The session is not "ended" anywhere except in the browser that performed the logout.
+- **With revocation**, the copy works until its next token renewal, by default at 75% of the token's lifetime ([`tokenRenewalThreshold`](./middleware-configuration.md#provider)). The IDP then rejects the refresh token and the session is dropped. If the copy was renewed separately and holds a newer refresh token, this only happens when the IDP revokes the whole grant, as Pocket ID does.
+- **Without revocation**, the copy keeps renewing until [`maxSessionLifetimeSeconds`](./middleware-configuration.md#session-lifetime-bounds) elapses or the IDP stops accepting its refresh token.
 
-### A captured session cookie cannot be invalidated, only expired
+### A captured session cookie cannot be invalidated immediately
 
-There is no session registry to delete an entry from. The **only** way to invalidate an outstanding session cookie is to rotate [`secret`](./middleware-configuration.md#plugin-config-block) — which invalidates **every** session of **every** user at once, forcing a full re-login storm at the IDP.
+There is no session registry to delete an entry from. You have two ways to cut off an outstanding cookie before its lifetime bound:
+
+- **Revoke the user's tokens or grants at the IDP.** This affects only that user and takes effect at the next token renewal. With [`tokenValidation: Introspection`](./middleware-configuration.md#provider) it takes effect on the next request, provided the IDP reports the access token as inactive.
+- **Rotate [`secret`](./middleware-configuration.md#plugin-config-block).** This takes effect once every replica uses the new secret, but it logs out **every** user at once.
 
 Plan accordingly:
 
-- Set [`maxSessionLifetimeSeconds`](./middleware-configuration.md#session-lifetime-bounds) to the shortest window that still matches your users' expectations. It is the only hard upper bound you have.
+- Set [`maxSessionLifetimeSeconds`](./middleware-configuration.md#session-lifetime-bounds) to the shortest window that still matches your users' expectations. It is the only hard upper bound that does not depend on the IDP.
 - Set [`sessionIdleTimeoutSeconds`](./middleware-configuration.md#session-lifetime-bounds) alongside it if you want abandoned sessions to die quickly.
 - Keep [`revokeTokensOnLogout`](./middleware-configuration.md#provider) at its default `true`, so the refresh token dies with the browser that logs out, at least when your IDP supports revocation.
 
@@ -47,7 +49,7 @@ A back-channel logout is a server-to-server `POST` from the IDP to an endpoint o
 
 What this means in practice:
 
-- A user disabled or removed at the IDP keeps a working session in every browser that still holds the cookie.
+- A user disabled or removed at the IDP keeps a working session in every browser that still holds the cookie, until the next token renewal fails or the session reaches its lifetime bound.
 - Removing a group or role at the IDP does not revoke access already granted.
 - Session lifetime bounds the exposure window. Choose it deliberately.
 
