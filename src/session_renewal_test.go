@@ -111,6 +111,7 @@ func TestServeHTTP_RejectedRenewalDropsValidSession(t *testing.T) {
 func TestServeHTTP_UnavailableProviderKeepsSessionOnlyWhileTokenIsValid(t *testing.T) {
 	for name, endpoint := range map[string]http.HandlerFunc{
 		"5xx":                respondWithStatus(http.StatusServiceUnavailable),
+		"redirect":           respondWithStatus(http.StatusTemporaryRedirect),
 		"connection failure": dropConnection,
 	} {
 		t.Run(name, func(t *testing.T) {
