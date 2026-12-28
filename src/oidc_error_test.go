@@ -509,14 +509,14 @@ func newPluginForProvider(t *testing.T, providerURL string) *Gatepost {
 }
 
 func TestProviderErrors_DoNotLeakSentSecrets(t *testing.T) {
-	const secret = "sent+secret/value="
+	const secret = "sent+secret/value= end"
 
 	for name, echo := range map[string]string{
 		"decoded":           secret,
 		"form encoded":      url.QueryEscape(secret),
-		"lowercase percent": "sent%2bsecret%2fvalue%3d",
-		"JSON slash":        `sent+secret\/value=`,
-		"JSON unicode":      `sent\u002Bsecret\u002fvalue\u003d`,
+		"lowercase percent": "sent%2bsecret%2fvalue%3d%20end",
+		"JSON slash":        `sent+secret\/value= end`,
+		"JSON unicode":      `sent\u002Bsecret\u002fvalue\u003d\u0020end`,
 	} {
 		for _, status := range []int{http.StatusBadRequest, http.StatusTemporaryRedirect} {
 			t.Run(name+" "+http.StatusText(status), func(t *testing.T) {
