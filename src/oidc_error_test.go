@@ -452,38 +452,68 @@ func newPluginForProvider(t *testing.T, providerURL string) *Gatepost {
 	return handler.(*Gatepost)
 }
 
-func TestProviderErrorLog_DoesNotLeakAccessToken(t *testing.T) {
-	const accessToken = "access+token/value="
+func TestProviderErrors_DoNotLeakSentSecrets(t *testing.T) {
+	const secret = "sent+secret/value="
 
 	for name, echo := range map[string]string{
-		"decoded":  accessToken,
-		"raw form": url.Values{"token": {accessToken}}.Encode(),
+		"decoded":           secret,
+		"form encoded":      url.QueryEscape(secret),
+		"lowercase percent": "sent%2bsecret%2fvalue%3d",
+		"JSON slash":        `sent+secret\/value=`,
+		"JSON unicode":      `sent\u002Bsecret\u002fvalue\u003d`,
 	} {
-		t.Run(name, func(t *testing.T) {
-			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write([]byte(echo))
-			}))
-			defer provider.Close()
+		for _, status := range []int{http.StatusBadRequest, http.StatusTemporaryRedirect} {
+			t.Run(name+" "+http.StatusText(status), func(t *testing.T) {
+				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Location", "/elsewhere")
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte("rejected " + echo))
+				}))
+				defer provider.Close()
 
-			toa := newErrorBodyTestAuth(t)
-			toa.httpClient = provider.Client()
-			toa.DiscoveryDocument = &oidc.OidcDiscovery{
-				IntrospectionEndpoint: provider.URL,
-				UserinfoEndpoint:      provider.URL,
-			}
+				toa := newPluginForProvider(t, provider.URL)
+				toa.DiscoveryDocument = &oidc.OidcDiscovery{
+					TokenEndpoint:         provider.URL,
+					IntrospectionEndpoint: provider.URL,
+					RevocationEndpoint:    provider.URL,
+				}
 
-			output := captureStdout(t, func() {
-				_, _, _ = toa.introspectToken(accessToken)
-				_, _ = toa.getUserInfo(accessToken, "subject")
+				var revokeErr error
+				output := captureStdout(t, func() {
+					_, _ = toa.renewToken(secret)
+					_, _, _ = toa.introspectToken(secret)
+					revokeErr = toa.revokeToken(context.Background(), secret)
+				})
+				if revokeErr == nil {
+					t.Fatal("a rejected revocation must be an error")
+				}
+				output += revokeErr.Error()
+
+				if got := strings.Count(output, "rejected [REDACTED]"); got != 3 {
+					t.Errorf("redacted %d of 3 provider errors: %s", got, output)
+				}
+				if strings.Contains(output, echo) {
+					t.Errorf("secret leaked: %s", output)
+				}
 			})
+		}
+	}
+}
 
-			if strings.Count(output, "Provider returned status 400") != 2 {
-				t.Fatalf("both provider errors must be logged: %s", output)
-			}
-			if strings.Contains(output, echo) {
-				t.Fatalf("access token leaked into the log: %s", output)
-			}
-		})
+func TestGetUserInfo_ErrorDoesNotLeakAccessToken(t *testing.T) {
+	const accessToken = "access+token/value="
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("rejected " + accessToken))
+	}))
+	defer provider.Close()
+
+	toa := newPluginForProvider(t, provider.URL)
+	toa.DiscoveryDocument = &oidc.OidcDiscovery{UserinfoEndpoint: provider.URL}
+
+	output := captureStdout(t, func() { _, _ = toa.getUserInfo(accessToken, "subject") })
+
+	if !strings.Contains(output, "rejected [REDACTED]") || strings.Contains(output, accessToken) {
+		t.Fatalf("access token not redacted: %s", output)
 	}
 }

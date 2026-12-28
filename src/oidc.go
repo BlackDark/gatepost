@@ -71,7 +71,6 @@ func capIdcErrorBody(toa *Gatepost, body []byte, sentSecrets ...string) string {
 
 	for _, secret := range sentSecrets {
 		body = []byte(scrubSecret(body, secret))
-		body = []byte(scrubSecret(body, url.QueryEscape(secret)))
 	}
 
 	body = secretValuePattern.ReplaceAll(body, []byte("${1}[REDACTED]"))
@@ -83,13 +82,37 @@ func capIdcErrorBody(toa *Gatepost, body []byte, sentSecrets ...string) string {
 	return string(body)
 }
 
-// scrubSecret replaces every occurrence of secret with a placeholder.
+// scrubSecret replaces every occurrence of secret with a placeholder. Providers echo
+// request values percent-encoded or JSON-escaped, so each character matches in any form.
 func scrubSecret(body []byte, secret string) string {
 	if secret == "" {
 		return string(body)
 	}
 
-	return strings.ReplaceAll(string(body), secret, "[REDACTED]")
+	var pattern strings.Builder
+	for _, char := range secret {
+		literal := string(char)
+		pattern.WriteString(`(?:\\?` + regexp.QuoteMeta(literal))
+		fmt.Fprintf(&pattern, `|(?i:\\u%04x)|(?i:`, char)
+		for _, octet := range []byte(literal) {
+			fmt.Fprintf(&pattern, `%%%02x`, octet)
+		}
+		pattern.WriteString(`))`)
+	}
+
+	return regexp.MustCompile(pattern.String()).ReplaceAllLiteralString(string(body), "[REDACTED]")
+}
+
+// formSecrets returns the credentials in a request form that the plugin configuration
+// does not already name.
+func formSecrets(form url.Values) []string {
+	return []string{
+		form.Get("token"),
+		form.Get("refresh_token"),
+		form.Get("code"),
+		form.Get("code_verifier"),
+		form.Get("client_assertion"),
+	}
 }
 
 // logIdcErrorBody logs a truncated, scrubbed IDP error body at WARN. The body is
@@ -259,7 +282,7 @@ func (toa *Gatepost) postFormToTokenEndpoint(ctx context.Context, operation stri
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		logIdcErrorBody(toa, operation, resp)
+		logIdcErrorBody(toa, operation, resp, formSecrets(urlValues)...)
 		return nil, errors.New("invalid status code")
 	}
 
@@ -433,7 +456,7 @@ func (toa *Gatepost) introspectToken(token string) (bool, map[string]interface{}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		logIdcErrorBody(toa, "introspectToken", resp, token)
+		logIdcErrorBody(toa, "introspectToken", resp, formSecrets(data)...)
 		return false, nil, fmt.Errorf("introspection returned status %d", resp.StatusCode)
 	}
 
@@ -530,7 +553,7 @@ func (toa *Gatepost) revokeToken(ctx context.Context, refreshToken string) error
 	// means the revocation did not happen.
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxOidcResponseBody))
-		return fmt.Errorf("revocation returned status %d: %s", resp.StatusCode, capIdcErrorBody(toa, body))
+		return fmt.Errorf("revocation returned status %d: %s", resp.StatusCode, capIdcErrorBody(toa, body, formSecrets(data)...))
 	}
 
 	return nil
