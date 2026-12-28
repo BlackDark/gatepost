@@ -383,8 +383,9 @@ func New(uctx context.Context, next http.Handler, cfg *config.Config, name strin
 	// discovery and JWKS loads happen under a lock that one slow dependency can stall every
 	// router behind this Traefik instance.
 	httpClient := &http.Client{
-		Transport: httpTransport,
-		Timeout:   time.Duration(cfg.Provider.OidcTimeoutSeconds) * time.Second,
+		Transport:     httpTransport,
+		Timeout:       time.Duration(cfg.Provider.OidcTimeoutSeconds) * time.Second,
+		CheckRedirect: checkProviderRedirect,
 	}
 
 	logger.Log(logging.LevelInfo, "ready provider=%s clientId=%s callback=%s cookiePrefix=%s",

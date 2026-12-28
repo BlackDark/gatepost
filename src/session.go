@@ -104,16 +104,27 @@ func validateSessionTicket(toa *Gatepost, sessionTicket string) (*session.Sessio
 
 	idpTokenExpiresSoon := false
 	if success {
-		idpTokenExpiresSoon = checkIdpTokenExpiresSoon(toa, session)
+		idpTokenExpiresSoon = checkIdpTokenExpiresSoon(toa, session) && !toa.renewalPause.active(time.Now())
 	}
 
 	if !success || err != nil || idpTokenExpiresSoon {
 		if session.RefreshToken != "" {
 			toa.logger.Log(logging.LevelDebug, "renewing tokens session=%s", session.Id)
 
-			newTokens, err := toa.renewToken(session.RefreshToken)
-			if err != nil {
-				return nil, nil, nil, err
+			newTokens, renewErr := toa.renewToken(session.RefreshToken)
+			if renewErr != nil {
+				currentTokenValid := success && err == nil
+				if currentTokenValid && errors.Is(renewErr, errProviderUnavailable) {
+					toa.renewalPause.start(time.Now())
+
+					// A hung IDP can hold the renewal past the expiry of the current token.
+					success, claims, err = toa.validateToken(session)
+					if success && err == nil {
+						toa.logger.Log(logging.LevelWarn, "Token renewal failed, keeping the session while its current token is valid: %s", renewErr.Error())
+						return session, claims, nil, nil
+					}
+				}
+				return nil, nil, nil, renewErr
 			}
 
 			session.AccessToken = newTokens.AccessToken
@@ -161,6 +172,34 @@ func validateSessionTicket(toa *Gatepost, sessionTicket string) (*session.Sessio
 	return session, claims, nil, nil
 }
 
+const renewalPauseDuration = 30 * time.Second
+
+// renewalPause stops early renewals for a while after the IDP was unavailable. Without
+// it, every request with a still valid token waits for the full timeout of a hung IDP.
+type renewalPause struct {
+	lock  sync.Mutex
+	until time.Time
+}
+
+func (p *renewalPause) start(now time.Time) {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+
+	// Requests that were already waiting on a hung IDP must not extend a running pause.
+	if now.Before(p.until) {
+		return
+	}
+
+	p.until = now.Add(renewalPauseDuration)
+}
+
+func (p *renewalPause) active(now time.Time) bool {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+
+	return now.Before(p.until)
+}
+
 // errSessionExpired is returned when a session exceeded a configured lifetime bound. It
 // deliberately carries no session id, cookie or ciphertext so it stays safe to surface.
 var errSessionExpired = errors.New("session expired")
@@ -199,7 +238,7 @@ func checkIdpTokenExpiresSoon(toa *Gatepost, session *session.SessionState) bool
 		halfMaxAge := float64(session.TokenExpiresIn) * toa.Config.Provider.TokenRenewalThreshold
 
 		if pastDuration.Seconds() > halfMaxAge {
-			toa.logger.Log(logging.LevelDebug, "The IDP token reached %d%% of it's expiration. Renewing now...", int32(toa.Config.Provider.TokenRenewalThreshold*100))
+			toa.logger.Log(logging.LevelDebug, "The IDP token reached %d%% of its lifetime.", int32(toa.Config.Provider.TokenRenewalThreshold*100))
 			return true
 		}
 	}

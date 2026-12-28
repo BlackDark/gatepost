@@ -39,6 +39,10 @@ const (
 	maxIdcErrorBody = 512
 )
 
+// errProviderUnavailable marks a token request that got no verdict from the IDP: a
+// transport failure or a 5xx, as opposed to a rejected grant.
+var errProviderUnavailable = errors.New("provider unavailable")
+
 // oidcTimeout returns the per-call deadline for outbound IDP requests.
 func (toa *Gatepost) oidcTimeout() time.Duration {
 	if toa.Config == nil || toa.Config.Provider == nil || toa.Config.Provider.OidcTimeoutSeconds <= 0 {
@@ -63,10 +67,14 @@ var secretValuePattern = regexp.MustCompile(`(?i)("?(?:client_secret|client_asse
 // capIdcErrorBody truncates and scrubs an IDP error body so it can be logged
 // safely. Providers routinely echo the request parameters back in the error,
 // which would put the client secret into the log file.
-func capIdcErrorBody(toa *Gatepost, body []byte) string {
+func capIdcErrorBody(toa *Gatepost, body []byte, sentSecrets ...string) string {
 	if toa != nil && toa.Config != nil && toa.Config.Provider != nil {
 		body = []byte(scrubSecret(body, toa.Config.Provider.ClientSecret))
 		body = []byte(scrubSecret(body, toa.Config.Provider.ClientId))
+	}
+
+	for _, secret := range sentSecrets {
+		body = []byte(scrubSecret(body, secret))
 	}
 
 	body = secretValuePattern.ReplaceAll(body, []byte("${1}[REDACTED]"))
@@ -78,20 +86,58 @@ func capIdcErrorBody(toa *Gatepost, body []byte) string {
 	return string(body)
 }
 
-// scrubSecret replaces every occurrence of secret with a placeholder.
+// scrubSecret replaces every occurrence of secret with a placeholder. Providers echo
+// request values percent-encoded or JSON-escaped, so each character matches in any form.
 func scrubSecret(body []byte, secret string) string {
 	if secret == "" {
 		return string(body)
 	}
 
-	return strings.ReplaceAll(string(body), secret, "[REDACTED]")
+	var pattern strings.Builder
+	for _, char := range secret {
+		literal := string(char)
+		pattern.WriteString(`(?:\\?` + regexp.QuoteMeta(literal))
+		fmt.Fprintf(&pattern, `|(?i:\\u%04x)|(?i:`, char)
+		for _, octet := range []byte(literal) {
+			fmt.Fprintf(&pattern, `%%%02x`, octet)
+		}
+		pattern.WriteString(`))`)
+	}
+
+	return regexp.MustCompile(pattern.String()).ReplaceAllLiteralString(string(body), "[REDACTED]")
+}
+
+// formSecrets returns the credentials in a request form that the plugin configuration
+// does not already name.
+func formSecrets(form url.Values) []string {
+	return []string{
+		form.Get("token"),
+		form.Get("refresh_token"),
+		form.Get("code"),
+		form.Get("code_verifier"),
+		form.Get("client_assertion"),
+	}
 }
 
 // logIdcErrorBody logs a truncated, scrubbed IDP error body at WARN. The body is
 // attacker-influenced and may contain credentials, so it never goes to INFO.
-func logIdcErrorBody(toa *Gatepost, operation string, resp *http.Response) {
+func logIdcErrorBody(toa *Gatepost, operation string, resp *http.Response, sentSecrets ...string) {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxOidcResponseBody))
-	toa.logger.Log(logging.LevelWarn, "%s: Provider returned status %d: %s", operation, resp.StatusCode, capIdcErrorBody(toa, body))
+	toa.logger.Log(logging.LevelWarn, "%s: Provider returned status %d: %s", operation, resp.StatusCode, capIdcErrorBody(toa, body, sentSecrets...))
+}
+
+const maxProviderRedirects = 10
+
+// checkProviderRedirect refuses to follow a redirected POST. On a 307 or 308, net/http
+// sends the body again to any host, and that body carries tokens and client credentials.
+func checkProviderRedirect(_ *http.Request, via []*http.Request) error {
+	if via[0].Method == http.MethodPost {
+		return http.ErrUseLastResponse
+	}
+	if len(via) >= maxProviderRedirects {
+		return errors.New("too many redirects")
+	}
+	return nil
 }
 
 // GetOidcDiscoveryContext fetches the provider's discovery document. Discovery runs
@@ -235,19 +281,22 @@ func (toa *Gatepost) postFormToTokenEndpoint(ctx context.Context, operation stri
 	resp, err := toa.httpClient.Do(tokenReq)
 	if err != nil {
 		toa.logger.Log(logging.LevelError, "%s: couldn't POST to Provider: %v", operation, err)
-		return nil, err
+		return nil, fmt.Errorf("%w: %s", errProviderUnavailable, err.Error())
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		logIdcErrorBody(toa, operation, resp)
+		logIdcErrorBody(toa, operation, resp, formSecrets(urlValues)...)
+		if resp.StatusCode >= http.StatusInternalServerError {
+			return nil, fmt.Errorf("%w: status code %d", errProviderUnavailable, resp.StatusCode)
+		}
 		return nil, errors.New("invalid status code")
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOidcResponseBody+1))
 	if err != nil {
 		toa.logger.Log(logging.LevelError, "%s: couldn't read token response: %v", operation, err)
-		return nil, err
+		return nil, fmt.Errorf("%w: %s", errProviderUnavailable, err.Error())
 	}
 
 	if len(body) > maxOidcResponseBody {
@@ -414,7 +463,7 @@ func (toa *Gatepost) introspectToken(token string) (bool, map[string]interface{}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		logIdcErrorBody(toa, "introspectToken", resp)
+		logIdcErrorBody(toa, "introspectToken", resp, formSecrets(data)...)
 		return false, nil, fmt.Errorf("introspection returned status %d", resp.StatusCode)
 	}
 
@@ -504,9 +553,7 @@ func (toa *Gatepost) revokeToken(ctx context.Context, refreshToken string) error
 	// means the revocation did not happen.
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxOidcResponseBody))
-		body = []byte(scrubSecret(body, refreshToken))
-		body = []byte(scrubSecret(body, url.QueryEscape(refreshToken)))
-		return fmt.Errorf("revocation returned status %d: %s", resp.StatusCode, capIdcErrorBody(toa, body))
+		return fmt.Errorf("revocation returned status %d: %s", resp.StatusCode, capIdcErrorBody(toa, body, formSecrets(data)...))
 	}
 
 	return nil
@@ -563,7 +610,7 @@ func (toa *Gatepost) getUserInfo(accessToken string, idTokenSubject string) (map
 		if resp.StatusCode == http.StatusUnauthorized {
 			return nil, errors.New("token is not valid")
 		}
-		logIdcErrorBody(toa, "getUserInfo", resp)
+		logIdcErrorBody(toa, "getUserInfo", resp, accessToken)
 		return nil, fmt.Errorf("invalid status code: %d", resp.StatusCode)
 	}
 
