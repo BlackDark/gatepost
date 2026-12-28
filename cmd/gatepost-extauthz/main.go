@@ -37,7 +37,7 @@ func main() {
 	factory := handlerFactory(src.New)
 	var reloadMu sync.Mutex
 
-	if err := reloadFromFile(ctx, router, configPath, http.HandlerFunc(echoHeaders), factory); err != nil {
+	if err := reloadFromFile(ctx, router, configPath, http.HandlerFunc(allowRequest), factory); err != nil {
 		fmt.Fprintf(os.Stderr, "gatepost-extauthz: config error: %v\n", err)
 		os.Exit(1)
 	}
@@ -50,7 +50,7 @@ func main() {
 	}
 
 	reload := func() {
-		doReload(ctx, &reloadMu, router, configPath, http.HandlerFunc(echoHeaders), factory)
+		doReload(ctx, &reloadMu, router, configPath, http.HandlerFunc(allowRequest), factory)
 	}
 	go watchConfig(ctx, configPath, parseSecretWatchDirs(os.Getenv("SECRET_WATCH_DIRS")), reload)
 	go watchSIGHUP(ctx, reload)
@@ -82,7 +82,14 @@ func main() {
 	}
 }
 
-func echoHeaders(rw http.ResponseWriter, req *http.Request) {
+// allowRequest is the terminal handler: reaching it means Gatepost lets the
+// request through. gRPC mode gets the forwarded headers separately from the
+// response headers. HTTP mode has only one header set for both.
+func allowRequest(rw http.ResponseWriter, req *http.Request) {
+	if verdict, ok := req.Context().Value(allowVerdictKey{}).(*allowVerdict); ok {
+		verdict.upstreamHeaders = req.Header.Clone()
+		return
+	}
 	for name, values := range req.Header {
 		for _, v := range values {
 			rw.Header().Add(name, v)

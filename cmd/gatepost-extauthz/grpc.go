@@ -32,6 +32,15 @@ import (
 	"google.golang.org/grpc/codes"
 )
 
+// allowVerdict is filled in by the terminal handler. A 2xx status alone does not
+// mean "allow": Gatepost answers some requests itself with 200, such as
+// front-channel logout, and those must not reach the backend.
+type allowVerdict struct {
+	upstreamHeaders http.Header
+}
+
+type allowVerdictKey struct{}
+
 type grpcAuthServer struct {
 	authv3.UnimplementedAuthorizationServer
 	next http.Handler
@@ -55,18 +64,20 @@ func (s *grpcAuthServer) Check(ctx context.Context, req *authv3.CheckRequest) (*
 	// so the verdict can be expressed as a difference against it.
 	original := httpReq.Header.Clone()
 
+	verdict := &allowVerdict{}
 	rec := httptest.NewRecorder()
-	s.next.ServeHTTP(rec, httpReq)
+	s.next.ServeHTTP(rec, httpReq.WithContext(context.WithValue(httpReq.Context(), allowVerdictKey{}, verdict)))
 	result := rec.Result()
 	defer result.Body.Close()
 
-	if result.StatusCode >= 200 && result.StatusCode < 300 {
+	if verdict.upstreamHeaders != nil {
 		return &authv3.CheckResponse{
 			Status: &status.Status{Code: int32(codes.OK)},
 			HttpResponse: &authv3.CheckResponse_OkResponse{
 				OkResponse: &authv3.OkHttpResponse{
-					Headers:         okHeaderValueOptions(original, result.Header),
-					HeadersToRemove: removedHeaders(original, result.Header),
+					Headers:              okHeaderValueOptions(original, verdict.upstreamHeaders),
+					HeadersToRemove:      removedHeaders(original, verdict.upstreamHeaders),
+					ResponseHeadersToAdd: headerValueOptions(result.Header),
 				},
 			},
 		}, nil
@@ -150,15 +161,14 @@ func headerValueOptions(h http.Header) []*corev3.HeaderValueOption {
 	return out
 }
 
-// okHeaderValueOptions turns the handler's response headers into the request
-// mutations for the gateway. The terminal handler echoes every request header
-// it kept, so a header equal to the original needs no mutation. A header
-// Gatepost changed or added overwrites any client-supplied value instead of
-// being appended to it: with append, a client-sent X-Forwarded-User would stay
-// next to the verified one.
-func okHeaderValueOptions(original, result http.Header) []*corev3.HeaderValueOption {
+// okHeaderValueOptions turns the request headers Gatepost forwards into the
+// request mutations for the gateway. A header equal to the original needs no
+// mutation. A header Gatepost changed or added overwrites any client-supplied
+// value instead of being appended to it: with append, a client-sent
+// X-Forwarded-User would stay next to the verified one.
+func okHeaderValueOptions(original, forwarded http.Header) []*corev3.HeaderValueOption {
 	var out []*corev3.HeaderValueOption
-	for name, values := range result {
+	for name, values := range forwarded {
 		if slices.Equal(original.Values(name), values) {
 			continue
 		}
@@ -178,14 +188,14 @@ func okHeaderValueOptions(original, result http.Header) []*corev3.HeaderValueOpt
 
 // removedHeaders lists the request headers Gatepost deleted. It strips
 // client-supplied identity headers (including configured names and their
-// '-'/'_' spellings) and its own cookies from a private copy of the request,
-// and the terminal handler echoes whatever remains, so a deleted header is
-// simply absent from the verdict. A gateway that overlays only returned headers
-// would keep the client's value unless it is told to remove it.
-func removedHeaders(original, result http.Header) []string {
+// '-'/'_' spellings) and its own cookies from a private copy of the request, so
+// a deleted header is simply absent from the forwarded ones. A gateway that
+// overlays only returned headers would keep the client's value unless it is told
+// to remove it.
+func removedHeaders(original, forwarded http.Header) []string {
 	var out []string
 	for name := range original {
-		if _, kept := result[name]; !kept {
+		if _, kept := forwarded[name]; !kept {
 			out = append(out, name)
 		}
 	}
