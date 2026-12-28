@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -373,5 +374,286 @@ func TestRenewToken_SendsResourceParameter(t *testing.T) {
 	}
 	if len(gotPlural) != 0 {
 		t.Fatalf("unexpected typo parameter resources=%v", gotPlural)
+	}
+}
+
+func TestProviderRequests_PostIsNotReplayedToRedirectTarget(t *testing.T) {
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var received, redirected atomic.Int32
+			target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				redirected.Add(1)
+			}))
+			defer target.Close()
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					received.Add(1)
+				}
+				http.Redirect(w, r, target.URL, status)
+			}))
+			defer provider.Close()
+
+			toa := newPluginForProvider(t, provider.URL)
+			toa.DiscoveryDocument = &oidc.OidcDiscovery{
+				TokenEndpoint:         provider.URL,
+				IntrospectionEndpoint: provider.URL,
+				RevocationEndpoint:    provider.URL,
+			}
+
+			if _, err := toa.renewToken("refresh-token-value"); err == nil {
+				t.Error("a redirected renewal must fail")
+			}
+			if _, _, err := toa.introspectToken("access-token-value"); err == nil {
+				t.Error("a redirected introspection must fail")
+			}
+			if err := toa.revokeToken(context.Background(), "refresh-token-value"); err == nil {
+				t.Error("a redirected revocation must fail")
+			}
+			if got := received.Load(); got != 3 {
+				t.Errorf("provider received %d POST requests, want 3", got)
+			}
+			if got := redirected.Load(); got != 0 {
+				t.Errorf("redirect target received %d requests", got)
+			}
+		})
+	}
+}
+
+func TestProviderRequests_DiscoveryFollowsRedirects(t *testing.T) {
+	mux := http.NewServeMux()
+	provider := httptest.NewServer(mux)
+	defer provider.Close()
+	mux.Handle("/.well-known/openid-configuration", http.RedirectHandler("/moved", http.StatusMovedPermanently))
+	mux.HandleFunc("/moved", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"issuer":"https://issuer.example"}`))
+	})
+
+	toa := newPluginForProvider(t, provider.URL)
+	providerURL, err := url.Parse(provider.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	document, err := GetOidcDiscoveryContext(context.Background(), toa.logger, toa.httpClient, providerURL)
+	if err != nil {
+		t.Fatalf("GetOidcDiscoveryContext: %v", err)
+	}
+	if document.Issuer != "https://issuer.example" {
+		t.Fatalf("issuer=%q", document.Issuer)
+	}
+}
+
+func TestGetUserInfo_RedirectNeverLeavesHTTPS(t *testing.T) {
+	const accessToken = "access-token"
+	var received atomic.Value
+	userInfo := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received.Store(r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"sub":"subject"}`))
+	})
+	plain := httptest.NewServer(userInfo)
+	defer plain.Close()
+
+	mux := http.NewServeMux()
+	mux.Handle("/final", userInfo)
+	mux.Handle("/to-https", http.RedirectHandler("/final", http.StatusTemporaryRedirect))
+	mux.Handle("/to-https-then-http", http.RedirectHandler("/to-http", http.StatusTemporaryRedirect))
+	mux.Handle("/to-http", http.RedirectHandler(plain.URL, http.StatusTemporaryRedirect))
+	provider := httptest.NewTLSServer(mux)
+	defer provider.Close()
+
+	for path, want := range map[string]string{
+		"/to-https":           "Bearer " + accessToken,
+		"/to-http":            "",
+		"/to-https-then-http": "",
+	} {
+		t.Run(path, func(t *testing.T) {
+			received.Store("")
+			toa := newPluginForProvider(t, provider.URL)
+			toa.httpClient.Transport = provider.Client().Transport
+			toa.DiscoveryDocument = &oidc.OidcDiscovery{UserinfoEndpoint: provider.URL + path}
+
+			_, err := toa.getUserInfo(accessToken, "subject")
+
+			if (err == nil) != (want != "") {
+				t.Errorf("getUserInfo error = %v", err)
+			}
+			if got := received.Load(); got != want {
+				t.Errorf("redirect target received Authorization %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func newPluginForProvider(t *testing.T, providerURL string) *Gatepost {
+	t.Helper()
+
+	cfg := CreateConfig()
+	cfg.Secret = "0123456789abcdef0123456789abcdef"
+	cfg.Provider.Url = providerURL
+	cfg.Provider.ClientId = "client-id"
+	cfg.Provider.ClientSecret = "client-secret"
+	cfg.Provider.RevokeTokensOnLogout = "true"
+
+	handler, err := New(context.Background(), nil, cfg, "test")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return handler.(*Gatepost)
+}
+
+func TestProviderErrors_DoNotLeakSentSecrets(t *testing.T) {
+	const secret = "sent+secret/value= end"
+
+	for name, echo := range map[string]string{
+		"decoded":           secret,
+		"form encoded":      url.QueryEscape(secret),
+		"lowercase percent": "sent%2bsecret%2fvalue%3d%20end",
+		"JSON slash":        `sent+secret\/value= end`,
+		"JSON unicode":      `sent\u002Bsecret\u002fvalue\u003d\u0020end`,
+	} {
+		for _, status := range []int{http.StatusBadRequest, http.StatusTemporaryRedirect} {
+			t.Run(name+" "+http.StatusText(status), func(t *testing.T) {
+				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Location", "/elsewhere")
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte("rejected " + echo))
+				}))
+				defer provider.Close()
+
+				toa := newPluginForProvider(t, provider.URL)
+				toa.DiscoveryDocument = &oidc.OidcDiscovery{
+					TokenEndpoint:         provider.URL,
+					IntrospectionEndpoint: provider.URL,
+					RevocationEndpoint:    provider.URL,
+				}
+
+				var revokeErr error
+				output := captureStdout(t, func() {
+					_, _ = toa.renewToken(secret)
+					_, _, _ = toa.introspectToken(secret)
+					revokeErr = toa.revokeToken(context.Background(), secret)
+				})
+				if revokeErr == nil {
+					t.Fatal("a rejected revocation must be an error")
+				}
+				output += revokeErr.Error()
+
+				if got := strings.Count(output, "rejected [REDACTED]"); got != 3 {
+					t.Errorf("redacted %d of 3 provider errors: %s", got, output)
+				}
+				if strings.Contains(output, echo) {
+					t.Errorf("secret leaked: %s", output)
+				}
+			})
+		}
+	}
+}
+
+func TestExchangeAuthCode_RejectedLongCodeDoesNotLeak(t *testing.T) {
+	code := strings.Repeat("long-code/", 1<<17)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// PostFormValue is empty for a body that did not arrive in full.
+		echo := url.QueryEscape(r.PostFormValue("code"))
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("rejected " + echo))
+	}))
+	defer provider.Close()
+
+	toa := newPluginForProvider(t, provider.URL)
+	toa.Config.Provider.UsePkceBool = false
+	toa.DiscoveryDocument = &oidc.OidcDiscovery{TokenEndpoint: provider.URL}
+
+	var err error
+	output := captureStdout(t, func() {
+		_, err = exchangeAuthCode(toa, httptest.NewRequest(http.MethodGet, "/oidc/callback", nil), code, "")
+	})
+
+	if err == nil {
+		t.Fatal("a rejected exchange must fail")
+	}
+	if !strings.Contains(output, "rejected [REDACTED]...(truncated)") || strings.Contains(output, "long-code") {
+		t.Fatalf("code not redacted: %.700s", output)
+	}
+}
+
+func TestIntrospectToken_ErrorDoesNotLeakBasicCredentials(t *testing.T) {
+	var credentials string
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		credentials = strings.TrimPrefix(r.Header.Get("Authorization"), "Basic ")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("rejected " + credentials))
+	}))
+	defer provider.Close()
+
+	toa := newPluginForProvider(t, provider.URL)
+	toa.Config.Provider.ClientId = "client"
+	toa.Config.Provider.ClientSecret = "client-secret"
+	toa.DiscoveryDocument = &oidc.OidcDiscovery{IntrospectionEndpoint: provider.URL}
+
+	output := captureStdout(t, func() { _, _, _ = toa.introspectToken("access-token") })
+
+	if credentials == "" || !strings.Contains(output, "rejected [REDACTED]") || strings.Contains(output, credentials) {
+		t.Fatalf("Basic credentials not redacted: %s", output)
+	}
+}
+
+func TestCapIdcErrorBody_RedactsEveryEchoedForm(t *testing.T) {
+	padding := strings.Repeat("-", maxIdcErrorBody-len("abc"))
+
+	for name, tc := range map[string]struct {
+		body    string
+		secrets []string
+		want    string
+	}{
+		"shorter secret first":             {"token abcdef.", []string{"abc", "abcdef"}, "token [REDACTED]."},
+		"partly overlapping secrets":       {"token abcdef.", []string{"abcd", "cdef"}, "token [REDACTED]."},
+		"JSON short escapes":               {`x\ty\nz\"."`, []string{"x\ty\nz\""}, `[REDACTED]."`},
+		"JSON surrogate pair":              {`s\ud83d\uDE00e.`, []string{"s\U0001F600e"}, "[REDACTED]."},
+		"JSON escaped non-ASCII":           {`s\u00e9e.`, []string{"s\u00e9e"}, "[REDACTED]."},
+		"percent-encoded non-ASCII":        {"s%c3%A9e.", []string{"s\u00e9e"}, "[REDACTED]."},
+		"plus in a form-encoded secret":    {"a+b%2Bc.", []string{"a b+c"}, "[REDACTED]."},
+		"literal escape characters":        {`a\tb%41c.`, []string{`a\tb%41c`}, "[REDACTED]."},
+		"literal repeated backslashes":     {`a\\b.`, []string{`a\\b`}, "[REDACTED]."},
+		"literal escape after decoded":     {`a\/%25x.`, []string{"a/%25x"}, "[REDACTED]."},
+		"decoded escape after literal":     {`%25a%2525b.`, []string{"%25a%25b"}, "[REDACTED]."},
+		"literal percent then cut":         {padding + "a%25xyz", []string{"a%x"}, padding + "[REDACTED]...(truncated)"},
+		"literal prefix of its encoding":   {"%2525.", []string{"%25"}, "[REDACTED]."},
+		"line breaks and controls":         {"<p>\r\n\tbad\x1b[31m\u0085</p>", nil, "<p>   bad [31m </p>"},
+		"unrelated escape near the cut":    {padding[:len(padding)-5] + `\"ab%20cd`, []string{"xyz"}, padding[:len(padding)-5] + `\"ab%20c...(truncated)`},
+		"surrogate pair cut by truncation": {padding[:len(padding)-6] + `s\ud83d\ude00`, []string{"s\U0001F600"}, padding[:len(padding)-6] + "[REDACTED]...(truncated)"},
+		"JSON-escaped percent sign":        {`a\u00252Fb.`, []string{"a/b"}, "[REDACTED]."},
+		"literal percent escaped as JSON":  {`a\u00252Fb.`, []string{"a%2Fb"}, "[REDACTED]."},
+		"JSON-escaped percent sign cut":    {padding[:len(padding)-5] + `a\u00252Fb`, []string{"a/b"}, padding[:len(padding)-5] + "[REDACTED]...(truncated)"},
+		"lone surrogate near the cut":      {padding[:len(padding)-6] + `\ud83d abc`, []string{"xyz"}, padding[:len(padding)-6] + `\ud83d ab...(truncated)`},
+		"lone low surrogate at the cut":    {padding[:len(padding)-3] + `\ude00abc`, []string{"xyz"}, padding[:len(padding)-3] + `\ude00...(truncated)`},
+		"unrelated text":                   {"invalid_grant 100% a+b", []string{"a b c", "xyz"}, "invalid_grant 100% a+b"},
+		"secret cut by truncation":         {padding + "abcdef", []string{"abcdef"}, padding + "[REDACTED]...(truncated)"},
+		"escape cut by truncation":         {padding + "ab%2Fdef", []string{"ab/def"}, padding + "[REDACTED]...(truncated)"},
+		"much longer secret":               {"code " + strings.Repeat("a", 5000), []string{strings.Repeat("a", 1<<20)}, "code [REDACTED]...(truncated)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := capIdcErrorBody(nil, []byte(tc.body), tc.secrets...); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGetUserInfo_ErrorDoesNotLeakAccessToken(t *testing.T) {
+	const accessToken = "access+token/value="
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("rejected " + accessToken))
+	}))
+	defer provider.Close()
+
+	toa := newPluginForProvider(t, provider.URL)
+	toa.DiscoveryDocument = &oidc.OidcDiscovery{UserinfoEndpoint: provider.URL}
+
+	output := captureStdout(t, func() { _, _ = toa.getUserInfo(accessToken, "subject") })
+
+	if !strings.Contains(output, "rejected [REDACTED]") || strings.Contains(output, accessToken) {
+		t.Fatalf("access token not redacted: %s", output)
 	}
 }

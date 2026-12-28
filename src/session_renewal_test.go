@@ -44,6 +44,7 @@ func newRenewalHarness(t *testing.T, tokenEndpoint http.HandlerFunc) *renewalHar
 	h.toa.Config.Provider = h.fixture.toa.Config.Provider
 	h.toa.Jwks = h.fixture.toa.Jwks
 	h.toa.httpClient = h.fixture.toa.httpClient
+	h.toa.httpClient.CheckRedirect = checkProviderRedirect
 	h.toa.SessionStorage = session.CreateCookieSessionStorage()
 	h.toa.DiscoveryDocument.TokenEndpoint = server.URL
 	h.toa.next = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -101,6 +102,10 @@ func respondWithStatus(status int) http.HandlerFunc {
 	}
 }
 
+func redirectToMoved(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/moved", http.StatusTemporaryRedirect)
+}
+
 func dropConnection(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
 
 func TestServeHTTP_RejectedRenewalDropsValidSession(t *testing.T) {
@@ -111,6 +116,7 @@ func TestServeHTTP_RejectedRenewalDropsValidSession(t *testing.T) {
 func TestServeHTTP_UnavailableProviderKeepsSessionOnlyWhileTokenIsValid(t *testing.T) {
 	for name, endpoint := range map[string]http.HandlerFunc{
 		"5xx":                respondWithStatus(http.StatusServiceUnavailable),
+		"redirect":           redirectToMoved,
 		"connection failure": dropConnection,
 	} {
 		t.Run(name, func(t *testing.T) {
