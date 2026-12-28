@@ -3,11 +3,15 @@ package main
 import (
 	"context"
 	"net/http"
+	"slices"
 	"testing"
 
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+
+	src "github.com/BlackDark/gatepost/src"
 )
 
 func newCheckRequest(method, scheme, host, path string, headers map[string]string) *authv3.CheckRequest {
@@ -89,8 +93,8 @@ func TestBuildHTTPRequest_KeepsCommasInValues(t *testing.T) {
 
 func TestCheck_AllowReturnsOkResponseWithHeaders(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Auth-Sub", "user-123")
-		w.WriteHeader(http.StatusOK)
+		r.Header.Set("X-Auth-Sub", "user-123")
+		allowRequest(w, r)
 	})
 	srv := &grpcAuthServer{next: next}
 
@@ -199,7 +203,7 @@ func TestCheck_AllowThroughRealAllowStub(t *testing.T) {
 	// then invokes next.ServeHTTP(rw, req) with the same req.
 	wrapped := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		r.Header.Set("X-Auth-Sub", "user-123")
-		echoHeaders(rw, r)
+		allowRequest(rw, r)
 	})
 
 	srv := &grpcAuthServer{next: wrapped}
@@ -242,18 +246,13 @@ func TestRecoveryInterceptor_ConvertsPanicToError(t *testing.T) {
 }
 
 func TestCheck_OkResponseIsADiffAgainstTheOriginalRequest(t *testing.T) {
-	// Behaves like Gatepost in front of the echo handler: strips an identity
-	// header and an alias spelling, sets the verified identity, echoes the rest.
+	// Behaves like Gatepost in front of the terminal handler: strips an identity
+	// header and an alias spelling, sets the verified identity, keeps the rest.
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del("X-Forwarded-Email")
 		delete(r.Header, "X_forwarded_user")
 		r.Header.Set("X-Forwarded-User", "verified")
-		for name, values := range r.Header {
-			for _, v := range values {
-				w.Header().Add(name, v)
-			}
-		}
-		w.WriteHeader(http.StatusOK)
+		allowRequest(w, r)
 	})
 	srv := &grpcAuthServer{next: next}
 
@@ -286,6 +285,87 @@ func TestCheck_OkResponseIsADiffAgainstTheOriginalRequest(t *testing.T) {
 	}
 	if h.GetAppendAction() != corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD {
 		t.Errorf("append action=%v, want OVERWRITE_IF_EXISTS_OR_ADD so the client value is replaced", h.GetAppendAction())
+	}
+}
+
+func TestCheck_AllowSendsResponseHeadersToTheClient(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "session.0=new; Path=/")
+		w.Header().Add("Set-Cookie", "session.1=new; Path=/")
+		allowRequest(w, r)
+	})
+	srv := &grpcAuthServer{next: next}
+
+	resp, err := srv.Check(context.Background(), newCheckRequest("GET", "https", "app.example.com", "/", map[string]string{
+		"set-cookie": "client=value",
+	}))
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	ok, isOk := resp.GetHttpResponse().(*authv3.CheckResponse_OkResponse)
+	if !isOk {
+		t.Fatalf("expected OkResponse, got %T", resp.GetHttpResponse())
+	}
+
+	if upstream := ok.OkResponse.GetHeaders(); len(upstream) != 0 {
+		t.Errorf("upstream request headers=%+v, want none: the backend must not receive the session cookie", upstream)
+	}
+
+	var cookies []string
+	for _, h := range ok.OkResponse.GetResponseHeadersToAdd() {
+		if h.GetHeader().GetKey() != "Set-Cookie" {
+			t.Errorf("unexpected response header %+v", h)
+			continue
+		}
+		if h.GetAppendAction() != corev3.HeaderValueOption_APPEND_IF_EXISTS_OR_ADD {
+			t.Errorf("append action=%v, want APPEND_IF_EXISTS_OR_ADD so cookies from the backend survive", h.GetAppendAction())
+		}
+		cookies = append(cookies, h.GetHeader().GetValue())
+	}
+	if !slices.Equal(cookies, []string{"session.0=new; Path=/", "session.1=new; Path=/"}) {
+		t.Errorf("Set-Cookie=%q, want both session cookies and no client-sent value", cookies)
+	}
+}
+
+func TestCheck_FrontChannelLogoutPageIsNotForwardedToTheBackend(t *testing.T) {
+	cfg, err := parseMultiConfigFile(writeYAML(t, `
+clients:
+  - id: app
+    hosts: [app.example.com]
+    secret: "0123456789abcdef0123456789abcdef"
+    provider:
+      url: `+idpURL(t)+`
+      clientId: client
+      clientSecret: client-secret
+    cookieNamePrefix: app
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := buildHostMap(context.Background(), cfg, http.HandlerFunc(allowRequest), handlerFactory(src.New))
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := newHostRouter()
+	router.swap(hosts)
+	srv := &grpcAuthServer{next: router}
+
+	resp, err := srv.Check(context.Background(), newCheckRequest("GET", "https", "app.example.com", "/frontchannel-logout", nil))
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	denied, isDenied := resp.GetHttpResponse().(*authv3.CheckResponse_DeniedResponse)
+	if !isDenied {
+		t.Fatalf("expected DeniedResponse carrying the logout page, got %T", resp.GetHttpResponse())
+	}
+	if got := codes.Code(resp.GetStatus().GetCode()); got == codes.OK { //nolint:gosec // gRPC codes are small and non-negative
+		t.Error("gRPC status is OK, which lets the request through to the backend")
+	}
+	if got := int32(denied.DeniedResponse.GetStatus().GetCode()); got != http.StatusOK {
+		t.Errorf("status=%d, want 200", got)
+	}
+	if denied.DeniedResponse.GetBody() == "" {
+		t.Error("logout page body is empty")
 	}
 }
 
