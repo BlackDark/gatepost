@@ -115,10 +115,14 @@ func validateSessionTicket(toa *Gatepost, sessionTicket string) (*session.Sessio
 			if renewErr != nil {
 				currentTokenValid := success && err == nil
 				if currentTokenValid && errors.Is(renewErr, errProviderUnavailable) {
-					toa.logger.Log(logging.LevelWarn, "Token renewal failed, keeping the session while its current token is valid: %s", renewErr.Error())
 					toa.renewalPause.start(time.Now())
-					session.LastUsedAt = time.Now().UTC()
-					return session, claims, nil, nil
+
+					// A hung IDP can hold the renewal past the expiry of the current token.
+					success, claims, err = toa.validateToken(session)
+					if success && err == nil {
+						toa.logger.Log(logging.LevelWarn, "Token renewal failed, keeping the session while its current token is valid: %s", renewErr.Error())
+						return session, claims, nil, nil
+					}
 				}
 				return nil, nil, nil, renewErr
 			}

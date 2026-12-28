@@ -123,6 +123,16 @@ func TestServeHTTP_UnavailableProviderKeepsSessionOnlyWhileTokenIsValid(t *testi
 	}
 }
 
+func TestServeHTTP_TokenExpiringDuringFailedRenewalDropsSession(t *testing.T) {
+	const remaining = 2 * time.Second
+	h := newRenewalHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(remaining + 100*time.Millisecond)
+		respondWithStatus(http.StatusServiceUnavailable)(w, r)
+	})
+
+	h.assertDropped(h.send(renewalTestTokenLifetime-remaining), 1)
+}
+
 func TestServeHTTP_RenewalResumesAfterPause(t *testing.T) {
 	var status atomic.Int32
 	status.Store(http.StatusServiceUnavailable)
