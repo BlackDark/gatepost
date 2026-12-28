@@ -508,6 +508,33 @@ func TestProviderErrors_DoNotLeakSentSecrets(t *testing.T) {
 	}
 }
 
+func TestExchangeAuthCode_RejectedLongCodeDoesNotLeak(t *testing.T) {
+	code := strings.Repeat("long-code/", 1<<17)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// PostFormValue is empty for a body that did not arrive in full.
+		echo := url.QueryEscape(r.PostFormValue("code"))
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("rejected " + echo))
+	}))
+	defer provider.Close()
+
+	toa := newPluginForProvider(t, provider.URL)
+	toa.Config.Provider.UsePkceBool = false
+	toa.DiscoveryDocument = &oidc.OidcDiscovery{TokenEndpoint: provider.URL}
+
+	var err error
+	output := captureStdout(t, func() {
+		_, err = exchangeAuthCode(toa, httptest.NewRequest(http.MethodGet, "/oidc/callback", nil), code, "")
+	})
+
+	if err == nil {
+		t.Fatal("a rejected exchange must fail")
+	}
+	if !strings.Contains(output, "rejected [REDACTED]...(truncated)") || strings.Contains(output, "long-code") {
+		t.Fatalf("code not redacted: %.700s", output)
+	}
+}
+
 func TestIntrospectToken_ErrorDoesNotLeakBasicCredentials(t *testing.T) {
 	var credentials string
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
