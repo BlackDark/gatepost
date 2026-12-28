@@ -48,6 +48,7 @@ async function fileOidcPrefixes(): Promise<string[] | null> {
     .map((m) => m.plugin?.gatepost?.CookieNamePrefix ?? '');
 }
 
+/** Returns the CookieNamePrefix stamped into the config, which identifies it in responses. */
 export async function configureTraefik(
   yaml: string,
   opts?: {
@@ -62,7 +63,7 @@ export async function configureTraefik(
      */
     wait?: boolean;
   },
-) {
+): Promise<string> {
   const filePath = path.join(__dirname, opts?.file ?? '.http.yml');
   const marker = `e2e${Date.now()}`;
   // Anchored to a line start: `gatepost:` is short enough to appear inside an
@@ -76,12 +77,12 @@ export async function configureTraefik(
   fs.writeFileSync(filePath, stamped);
 
   if (opts?.wait === false) {
-    return;
+    return marker;
   }
 
   // beforeAll writes config before Traefik is up — nothing to wait on.
   if ((await fileRouterNames()) === null) {
-    return;
+    return marker;
   }
 
   // Generous because a loaded CI runner can be slow to re-run OIDC discovery.
@@ -101,7 +102,7 @@ export async function configureTraefik(
 
     if (routersReady && middlewaresReady) {
       await new Promise((r) => setTimeout(r, 200));
-      return;
+      return marker;
     }
     await new Promise((r) => setTimeout(r, 200));
   }
