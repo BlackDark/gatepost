@@ -474,10 +474,9 @@ func (toa *Gatepost) revokeToken(ctx context.Context, refreshToken string) error
 	data := url.Values{
 		"token":           {refreshToken},
 		"token_type_hint": {"refresh_token"},
+		"client_id":       {toa.Config.Provider.ClientId},
 	}
 
-	// Same client-authentication mechanism as introspection: private_key_jwt when a
-	// client assertion key is configured, otherwise client_secret.
 	if toa.ClientJwtPrivateKey != nil {
 		clientAssertionToken, err := toa.getClientAssertionJwtToken()
 		if err != nil {
@@ -486,13 +485,7 @@ func (toa *Gatepost) revokeToken(ctx context.Context, refreshToken string) error
 
 		data.Add("client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
 		data.Add("client_assertion", clientAssertionToken)
-		data.Add("client_id", toa.Config.Provider.ClientId)
-	} else {
-		if toa.Config.Provider.ClientSecret == "" {
-			return errors.New("cannot revoke token: neither client assertion key nor client secret is configured")
-		}
-
-		data.Add("client_id", toa.Config.Provider.ClientId)
+	} else if toa.Config.Provider.ClientSecret != "" {
 		data.Add("client_secret", toa.Config.Provider.ClientSecret)
 	}
 

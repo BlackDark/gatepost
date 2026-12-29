@@ -168,6 +168,62 @@ func TestRevokeToken_PostsRefreshTokenWithClientSecret(t *testing.T) {
 	}
 }
 
+func TestRevokeToken_PublicClientSendsClientIdWithoutSecret(t *testing.T) {
+	toa := newErrorBodyTestAuth(t)
+	toa.Config.Provider.ClientSecret = ""
+
+	var got url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		got = r.PostForm
+	}))
+	defer server.Close()
+
+	toa.httpClient = server.Client()
+	toa.DiscoveryDocument = &oidc.OidcDiscovery{RevocationEndpoint: server.URL}
+
+	if err := toa.revokeToken(context.Background(), "refresh-token-value"); err != nil {
+		t.Fatalf("revokeToken: %v", err)
+	}
+
+	if got.Get("token") != "refresh-token-value" || got.Get("client_id") != toa.Config.Provider.ClientId {
+		t.Fatal("token and client_id must be sent")
+	}
+	if got.Has("client_secret") {
+		t.Fatal("a public client must not send client_secret")
+	}
+}
+
+func TestRevokeToken_ErrorDoesNotLeakEchoedToken(t *testing.T) {
+	const refreshToken = "refresh+token/value="
+
+	for name, echo := range map[string]string{
+		"decoded":  refreshToken,
+		"raw form": url.Values{"token": {refreshToken}}.Encode(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			toa := newErrorBodyTestAuth(t)
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(echo))
+			}))
+			defer server.Close()
+
+			toa.httpClient = server.Client()
+			toa.DiscoveryDocument = &oidc.OidcDiscovery{RevocationEndpoint: server.URL}
+
+			err := toa.revokeToken(context.Background(), refreshToken)
+			if err == nil {
+				t.Fatal("a rejected revocation must be an error")
+			}
+			if strings.Contains(err.Error(), echo) {
+				t.Fatalf("refresh token leaked into the error: %s", err)
+			}
+		})
+	}
+}
+
 func TestRevokeToken_NoOpCases(t *testing.T) {
 	toa := newErrorBodyTestAuth(t)
 
