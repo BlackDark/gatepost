@@ -12,6 +12,17 @@ during the fork are not enumerated.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9](https://github.com/BlackDark/gatepost/compare/v0.1.8...v0.1.9) (2027-01-02)
+
+
+### Bug Fixes
+
+* **extauthz:** send renewed session cookies to the browser in gRPC mode ([#122](https://github.com/BlackDark/gatepost/issues/122)) ([44d782c](https://github.com/BlackDark/gatepost/commit/44d782c1cf2507ac8696c179e589ba7652b98c7a))
+* **oidc:** keep tokens and client credentials from leaking ([#120](https://github.com/BlackDark/gatepost/issues/120)) ([61a6e26](https://github.com/BlackDark/gatepost/commit/61a6e266d18d3c19c839e5386abdde6af5a37416))
+* **oidc:** revoke tokens of clients without a secret on logout ([#118](https://github.com/BlackDark/gatepost/issues/118)) ([b43f1ad](https://github.com/BlackDark/gatepost/commit/b43f1ad547b2de204f4f8a28b1a15c7d941fa5b8))
+* **session:** expire the cookies of a replaced session ([#123](https://github.com/BlackDark/gatepost/issues/123)) ([1e6bb17](https://github.com/BlackDark/gatepost/commit/1e6bb173235cbd534b07c132dcffb5783ae25db9))
+* **session:** keep valid sessions through provider outages ([#117](https://github.com/BlackDark/gatepost/issues/117)) ([fe30fcf](https://github.com/BlackDark/gatepost/commit/fe30fcf77997467f2af9c3c9238af5a3d5146a8d))
+
 ## [0.1.8](https://github.com/BlackDark/gatepost/compare/v0.1.7...v0.1.8) (2026-12-25)
 
 
