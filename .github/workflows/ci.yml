@@ -27,8 +27,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      code: ${{ steps.areas.outputs.code }}
-      lint: ${{ steps.areas.outputs.lint }}
+      lint: ${{ steps.areas.outputs.code }}
+      testing: ${{ steps.areas.outputs.code }}
+      e2e-tests: ${{ steps.areas.outputs.e2e }}
+      config-lint: ${{ steps.areas.outputs.config }}
+      workflows: ${{ steps.areas.outputs.workflows }}
+      renovate: ${{ steps.areas.outputs.renovate }}
       sha: ${{ steps.commit.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,12 +47,17 @@ jobs:
           CHECKOUT_REF: ${{ inputs.ref }}
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ -n "$CHECKOUT_REF" ]; then
-            { echo "code=true"; echo "lint=true"; } >> "$GITHUB_OUTPUT"
+            workflows=true renovate=true config=true e2e=true
+            # A release call checks out a tag: main already linted it, and its `check` step may predate lint.yml's.
+            # e2e is skipped there too: the same commit already ran it on the push to main.
+            if [ -n "$CHECKOUT_REF" ]; then workflows=false renovate=false config=false e2e=false; fi
+            { echo "code=true"; echo "e2e=$e2e"; echo "config=$config"; echo "workflows=$workflows"; echo "renovate=$renovate"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"
           code=false
-          lint=false
+          workflows=false
+          renovate=false
           while IFS= read -r -d '' path; do
             case "$path" in
               .github/workflows/*) code=true ;;
@@ -57,15 +66,19 @@ jobs:
               docs/* | .github/* | renovate.json | renovate.json5 | LICENSE | *.md | release-please-config.json | .release-please-manifest.json) ;;
               *) code=true ;;
             esac
-            case "$path" in
-              .github/* | renovate.json | renovate.json5 | mise.toml | .mise.toml | mise.lock | .mise.lock | .config/mise* | mise/* | .mise/*) lint=true ;;
+            case "$path" in # lint tools read only these
+              .github/workflows/ci.yml) workflows=true renovate=true ;; # pins lint.yml, which pins the validator
+              .github/workflows/* | .github/actions/* | .github/actionlint.yaml | .github/actionlint.yml | .github/zizmor.yml | .github/zizmor.yaml | zizmor.yml | zizmor.yaml) workflows=true ;;
+              renovate.json | renovate.json5 | renovate.jsonc | .renovaterc | .renovaterc.json | .renovaterc.json5 | .renovaterc.jsonc | .github/renovate.json | .github/renovate.json5 | .github/renovate.jsonc) renovate=true ;;
             esac
           done < "$RUNNER_TEMP/changed-paths"
-          { echo "code=$code"; echo "lint=$lint"; } >> "$GITHUB_OUTPUT"
+          config=false
+          if [ "$workflows" = true ] || [ "$renovate" = true ]; then config=true; fi
+          { echo "code=$code"; echo "e2e=$code"; echo "config=$config"; echo "workflows=$workflows"; echo "renovate=$renovate"; } >> "$GITHUB_OUTPUT"
 
   lint:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.lint == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/lint.yml # zizmor: ignore[self-repository]
@@ -74,17 +87,16 @@ jobs:
 
   testing:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.testing == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/testing.yaml # zizmor: ignore[self-repository]
     with:
       ref: ${{ needs.changes.outputs.sha }}
 
-  # Not on release calls (`inputs.ref`): the same commit already ran it on the push to main.
   e2e-tests:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && !inputs.ref
+    if: needs.changes.outputs.e2e-tests == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/e2e-tests.yml # zizmor: ignore[self-repository]
@@ -93,10 +105,13 @@ jobs:
 
   config-lint:
     needs: changes
-    if: needs.changes.outputs.lint == 'true'
-    uses: BlackDark/agent-presets/.github/workflows/lint.yml@dacb535a670fe996ce68f2b6f780e9f22e3ad1ca # v1.3.0
+    if: needs.changes.outputs.config-lint == 'true'
+    uses: BlackDark/agent-presets/.github/workflows/lint.yml@36d50b127f487b86ecc51694d66b6dc139c02a70 # v1.7.0
     with:
       ref: ${{ needs.changes.outputs.sha }}
+      actionlint: ${{ needs.changes.outputs.workflows == 'true' }}
+      zizmor: ${{ needs.changes.outputs.workflows == 'true' }}
+      renovate: ${{ needs.changes.outputs.renovate == 'true' }}
 
   check:
     if: always()
@@ -104,5 +119,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+      # lint.yml compares this step: the same in every repo, change what `changes` outputs instead.
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '(.changes.outputs // {}) as $want
+            | length > 0 and all(to_entries[]; .value.result == "success"
+                or (.value.result == "skipped" and $want[.key] == "false"))' <<< "$NEEDS" > /dev/null || {
+            echo "::error::draft PR, a job failed, or a job was skipped that changes did not deselect"
+            jq 'map_values(.result)' <<< "$NEEDS"; exit 1; }
